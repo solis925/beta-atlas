@@ -1,0 +1,51 @@
+name: Daily Market Data Update
+
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  update-data:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.git_push.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Build static market & sentiment JSON
+        run: python -m data_pipeline.build_static_data
+      - name: Run pipeline tests & privacy check
+        run: |
+          python -m pytest data_pipeline/tests
+          python scripts/privacy_check.py
+      - name: Commit and push updated JSON if changed
+        id: git_push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/public/data/
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No market data changes (holiday or up-to-date)."
+          else
+            DATE_STR=$(python -c "import json; print(json.load(open('frontend/public/data/meta.json'))['latest_trading_day'])")
+            CNN_SCORE=$(python -c "import json; print(json.load(open('frontend/public/data/sentiment.json'))['current']['score'])")
+            git commit -m "data: update daily snapshots (${DATE_STR}, Fear&Greed=${CNN_SCORE})"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  redeploy-pages:
+    needs: update-data
+    if: needs.update-data.outputs.changed == 'true'
+    uses: ./.github/workflows/deploy-pages.yml
