@@ -248,8 +248,8 @@ export const TEXT = {
       corr60d: "近 60 日",
       corr20y: "20 年全期",
       corrVix: "恐慌期 VIX > 25",
-      corrLabel60d: "近 60 個交易日",
-      corrLabel20y: "20 年全期（2006 至今）",
+      corrLabel60d: "滾動近 60 日",
+      corrLabel20y: "2006 至今全期",
       corrLabelVix: "高恐慌體制（VIX > 25）",
     },
     portfolio: {
@@ -412,8 +412,8 @@ export const TEXT = {
       corr60d: "近 60 日",
       corr20y: "20 年全期",
       corrVix: "恐慌期 VIX > 25",
-      corrLabel60d: "近 60 个交易日",
-      corrLabel20y: "20 年全期（2006 至今）",
+      corrLabel60d: "滚动近 60 日",
+      corrLabel20y: "2006 至今全期",
       corrLabelVix: "高恐慌体制（VIX > 25）",
     },
     portfolio: {

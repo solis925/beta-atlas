@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
+const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["400", "500", "600"],
   display: "swap",
+  variable: "--font-inter",
 });
 
 export const metadata: Metadata = {
@@ -20,9 +22,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-Hant" className="dark">
-      <body className={`${plusJakarta.className} min-h-screen bg-[#0B0F17] text-[#F3F4F6]`}>
+    <html lang="zh-Hant" className={`dark ${inter.variable}`}>
+      <body
+        className="min-h-screen bg-[#09090B] text-[#EDEDEF]"
+        style={{
+          fontFamily:
+            'var(--font-inter), "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Microsoft YaHei", sans-serif',
+        }}
+      >
         {children}
+        {/* Cloudflare Web Analytics */}
+        <Script
+          src="https://static.cloudflareinsights.com/beacon.min.js"
+          strategy="afterInteractive"
+          data-cf-beacon='{"token": "afe1449cbe3f471c9a6a04fc9c25cfef"}'
+        />
       </body>
     </html>
   );

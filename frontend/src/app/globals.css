@@ -1,17 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #0b0f17;
-  --bg-surface: #111827;
-  --bg-elevated: #172031;
-  --border-subtle: #1f2937;
-  --border-strong: #334155;
-  --text-primary: #f3f4f6;
-  --text-secondary: #9ca3af;
-  --accent: #38bdf8;
-  --positive: #10b981;
-  --negative: #ef4444;
-  --warning: #f59e0b;
+  --bg-canvas: #09090b;
+  --bg-surface: #101013;
+  --bg-elevated: #1a1a1f;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #ededef;
+  --text-secondary: #8b8d98;
+  --accent: #6b9bf2;
+  --positive: #34d399;
+  --negative: #f87171;
+  --warning: #e5a84b;
 }
 
 html,
@@ -20,10 +20,42 @@ body {
   color: var(--text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.5;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle range slider */
+input[type="range"].atlas-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+
+input[type="range"].atlas-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ededef;
+  border: 2px solid #09090b;
+  cursor: pointer;
+}
+
+input[type="range"].atlas-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ededef;
+  border: 2px solid #09090b;
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {

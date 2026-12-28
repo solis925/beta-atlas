@@ -19,9 +19,9 @@ interface SectorRotationTabProps {
 }
 
 const SECTOR_COLORS: Record<string, string> = {
-  XLK: "#38BDF8",
+  XLK: "#6B9BF2",
   XLF: "#60A5FA",
-  XLE: "#F59E0B",
+  XLE: "#E5A84B",
   XLV: "#34D399",
   XLI: "#A78BFA",
   XLP: "#2DD4BF",
@@ -33,10 +33,10 @@ const SECTOR_COLORS: Record<string, string> = {
 };
 
 const QUADRANT_BADGE: Record<string, string> = {
-  Leading: "text-[#10B981]",
-  Weakening: "text-[#F59E0B]",
-  Lagging: "text-[#EF4444]",
-  Improving: "text-[#38BDF8]",
+  Leading: "text-[#34D399]",
+  Weakening: "text-[#E5A84B]",
+  Lagging: "text-[#F87171]",
+  Improving: "text-[#EDEDEF]",
 };
 
 export default function SectorRotationTab({
@@ -89,7 +89,7 @@ export default function SectorRotationTab({
         return [p.rs_ratio, p.rs_momentum, p.date];
       });
 
-      const color = SECTOR_COLORS[sec.ticker] ?? "#38BDF8";
+      const color = SECTOR_COLORS[sec.ticker] ?? "#6B9BF2";
       const isFocused = sec.ticker === selectedSector;
       const head = coords[coords.length - 1];
 
@@ -102,13 +102,13 @@ export default function SectorRotationTab({
         smooth: 0.25,
         silent: false,
         lineStyle: {
-          width: isFocused ? 3 : 1.6,
+          width: isFocused ? 2.6 : 1.2,
           color,
-          opacity: isFocused ? 1 : 0.45,
+          opacity: isFocused ? 1 : 0.28,
         },
         itemStyle: {
           color,
-          opacity: isFocused ? 1 : 0.55,
+          opacity: isFocused ? 1 : 0.35,
         },
         z: isFocused ? 6 : 2,
       });
@@ -117,32 +117,33 @@ export default function SectorRotationTab({
         name: sec.ticker,
         type: "scatter",
         data: [head],
-        symbolSize: isFocused ? 16 : 12,
+        symbolSize: isFocused ? 13 : 9,
         itemStyle: {
           color,
-          borderColor: "#0B0F17",
-          borderWidth: 2,
-          opacity: isFocused ? 1 : 0.9,
+          borderColor: "#09090B",
+          borderWidth: 1.5,
+          opacity: isFocused ? 1 : 0.8,
         },
-        labelLayout: { hideOverlap: true },
+        labelLayout: { moveOverlap: "shiftY", hideOverlap: true },
         label: {
           show: true,
           position: "right",
+          distance: 6,
           formatter: sec.ticker,
-          color: isFocused ? "#F3F4F6" : "#CBD5E1",
-          fontWeight: isFocused ? 700 : 500,
-          fontSize: 12,
+          color: isFocused ? "#EDEDEF" : "#A1A1AA",
+          fontWeight: isFocused ? 600 : 400,
+          fontSize: isFocused ? 12 : 11,
         },
         z: isFocused ? 10 : 5,
       });
     }
 
-    const padX = Math.max(0.6, (maxX - minX) * 0.12);
-    const padY = Math.max(0.6, (maxY - minY) * 0.12);
-    const xMin = Number((Math.min(98.5, minX - padX)).toFixed(2));
-    const xMax = Number((Math.max(101.5, maxX + padX)).toFixed(2));
-    const yMin = Number((Math.min(98.5, minY - padY)).toFixed(2));
-    const yMax = Number((Math.max(101.5, maxY + padY)).toFixed(2));
+    const padX = Math.max(0.5, (maxX - minX) * 0.14);
+    const padY = Math.max(0.5, (maxY - minY) * 0.14);
+    const xMin = Math.floor(Math.min(98, minX - padX));
+    const xMax = Math.ceil(Math.max(102, maxX + padX));
+    const yMin = Math.floor(Math.min(98, minY - padY));
+    const yMax = Math.ceil(Math.max(102, maxY + padY));
 
     if (Array.isArray(series) && series.length > 0) {
       const first = series[0] as Record<string, unknown>;
@@ -150,19 +151,19 @@ export default function SectorRotationTab({
         silent: true,
         data: [
           [
-            { coord: [100, 100], itemStyle: { color: "rgba(16, 185, 129, 0.06)" } },
+            { coord: [100, 100], itemStyle: { color: "rgba(52, 211, 153, 0.035)" } },
             { coord: [xMax, yMax] },
           ],
           [
-            { coord: [100, yMin], itemStyle: { color: "rgba(245, 158, 11, 0.05)" } },
+            { coord: [100, yMin], itemStyle: { color: "rgba(229, 168, 75, 0.03)" } },
             { coord: [xMax, 100] },
           ],
           [
-            { coord: [xMin, yMin], itemStyle: { color: "rgba(239, 68, 68, 0.05)" } },
+            { coord: [xMin, yMin], itemStyle: { color: "rgba(248, 113, 113, 0.03)" } },
             { coord: [100, 100] },
           ],
           [
-            { coord: [xMin, 100], itemStyle: { color: "rgba(56, 189, 248, 0.05)" } },
+            { coord: [xMin, 100], itemStyle: { color: "rgba(107, 155, 242, 0.035)" } },
             { coord: [100, yMax] },
           ],
         ],
@@ -170,7 +171,8 @@ export default function SectorRotationTab({
       first.markLine = {
         silent: true,
         symbol: "none",
-        lineStyle: { color: "#475569", type: "dashed", width: 1.2 },
+        label: { show: false },
+        lineStyle: { color: "rgba(255,255,255,0.22)", type: "dashed", width: 1 },
         data: [{ xAxis: 100 }, { yAxis: 100 }],
       };
     }
@@ -179,9 +181,9 @@ export default function SectorRotationTab({
       backgroundColor: "transparent",
       tooltip: {
         trigger: "item",
-        backgroundColor: "#111827",
-        borderColor: "#334155",
-        textStyle: { color: "#F3F4F6", fontSize: 12 },
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#EDEDEF", fontSize: 12 },
         formatter: (params: unknown) => {
           const p = params as { seriesName: string; value: [number, number, string?] };
           const ticker = p.seriesName.replace(" trail", "");
@@ -199,30 +201,30 @@ export default function SectorRotationTab({
         name: t.rsRatioAxis,
         nameLocation: "middle",
         nameGap: 30,
-        nameTextStyle: { color: "#9CA3AF", fontSize: 12 },
+        nameTextStyle: { color: "#8B8D98", fontSize: 12 },
         min: xMin,
         max: xMax,
         splitNumber: 4,
-        splitLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11, hideOverlap: true },
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11, hideOverlap: true },
       },
       yAxis: {
         type: "value",
         name: t.rsMomAxis,
         nameLocation: "middle",
         nameGap: 40,
-        nameTextStyle: { color: "#9CA3AF", fontSize: 12 },
+        nameTextStyle: { color: "#8B8D98", fontSize: 12 },
         min: yMin,
         max: yMax,
         splitNumber: 4,
-        splitLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11, hideOverlap: true },
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11, hideOverlap: true },
       },
       graphic: [
-        { type: "text", right: 38, top: 40, style: { text: t.qLeading, fill: "#10B981", font: "600 11px sans-serif" } },
-        { type: "text", right: 38, bottom: 62, style: { text: t.qWeakening, fill: "#F59E0B", font: "600 11px sans-serif" } },
-        { type: "text", left: 68, bottom: 62, style: { text: t.qLagging, fill: "#EF4444", font: "600 11px sans-serif" } },
-        { type: "text", left: 68, top: 40, style: { text: t.qImproving, fill: "#38BDF8", font: "600 11px sans-serif" } },
+        { type: "text", right: 38, top: 40, style: { text: t.qLeading, fill: "#34D399", font: "600 11px sans-serif" } },
+        { type: "text", right: 38, bottom: 62, style: { text: t.qWeakening, fill: "#E5A84B", font: "600 11px sans-serif" } },
+        { type: "text", left: 68, bottom: 62, style: { text: t.qLagging, fill: "#F87171", font: "600 11px sans-serif" } },
+        { type: "text", left: 68, top: 40, style: { text: t.qImproving, fill: "#6B9BF2", font: "600 11px sans-serif" } },
       ],
       series,
     };
@@ -239,22 +241,22 @@ export default function SectorRotationTab({
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#111827",
-        borderColor: "#334155",
-        textStyle: { color: "#F3F4F6", fontSize: 12 },
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#EDEDEF", fontSize: 12 },
       },
       grid: { left: 44, right: 16, top: 18, bottom: 28 },
       xAxis: {
         type: "category",
         data: focusedSectorObj.rel_60d_dates,
-        axisLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11 },
+        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11 },
       },
       yAxis: {
         type: "value",
         scale: true,
-        splitLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11 },
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11 },
       },
       series: [
         {
@@ -262,12 +264,12 @@ export default function SectorRotationTab({
           type: "line",
           data: focusedSectorObj.rel_60d_curve,
           showSymbol: false,
-          lineStyle: { width: 2.2, color: SECTOR_COLORS[focusedSectorObj.ticker] ?? "#38BDF8" },
+          lineStyle: { width: 2.2, color: SECTOR_COLORS[focusedSectorObj.ticker] ?? "#6B9BF2" },
           markLine: {
             silent: true,
             symbol: "none",
             lineStyle: { color: "#475569", type: "dashed" },
-            data: [{ yAxis: 100, label: { position: "insideEndTop", formatter: "100", color: "#9CA3AF", fontSize: 11 } }],
+            data: [{ yAxis: 100, label: { position: "insideEndTop", formatter: "100", color: "#8B8D98", fontSize: 11 } }],
           },
         },
       ],
@@ -295,9 +297,9 @@ export default function SectorRotationTab({
       backgroundColor: "transparent",
       tooltip: {
         position: "top",
-        backgroundColor: "#111827",
-        borderColor: "#334155",
-        textStyle: { color: "#F3F4F6", fontSize: 12 },
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#EDEDEF", fontSize: 12 },
         formatter: (params: unknown) => {
           const p = params as { value: [number, number, number] };
           const xTicker = tickers[p.value[0]];
@@ -309,21 +311,21 @@ export default function SectorRotationTab({
       xAxis: {
         type: "category",
         data: tickers,
-        axisLabel: { color: "#F3F4F6", fontSize: 12 },
-        axisLine: { lineStyle: { color: "#1F2937" } },
+        axisLabel: { color: "#EDEDEF", fontSize: 12 },
+        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
       },
       yAxis: {
         type: "category",
         data: [...tickers].reverse(),
-        axisLabel: { color: "#F3F4F6", fontSize: 12 },
-        axisLine: { lineStyle: { color: "#1F2937" } },
+        axisLabel: { color: "#EDEDEF", fontSize: 12 },
+        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
       },
       visualMap: {
         show: false,
         min: -1,
         max: 1,
         inRange: {
-          color: ["#EF4444", "#7F1D1D", "#1E293B", "#065F46", "#10B981"],
+          color: ["#9F3A3A", "#5C2626", "#1C1C22", "#1B4A3C", "#2A7A62"],
         },
       },
       series: [
@@ -332,14 +334,14 @@ export default function SectorRotationTab({
           data: points,
           label: {
             show: true,
-            color: "#F3F4F6",
+            color: "#EDEDEF",
             fontSize: 12,
             formatter: (params: unknown) => {
               const p = params as { value: [number, number, number] };
               return p.value[2].toFixed(2);
             },
           },
-          itemStyle: { borderColor: "#0B0F17", borderWidth: 2 },
+          itemStyle: { borderColor: "#09090B", borderWidth: 2 },
         },
       ],
     };
@@ -349,24 +351,24 @@ export default function SectorRotationTab({
     <div className="space-y-6">
       {/* Row 1: Interactive RRG + Focused Sector Drill-down */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-8">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-8">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#F3F4F6]">{t.rrgTitle}</h2>
-              <p className="text-[13px] text-[#9CA3AF]">
+              <h2 className="text-base font-semibold text-[#EDEDEF]">{t.rrgTitle}</h2>
+              <p className="text-[13px] text-[#8B8D98]">
                 {t.weekEnding}{" "}
-                <span className="tabular-nums text-[#F3F4F6]">{currentAsOfWeek}</span> · {t.clickHint}
+                <span className="tabular-nums text-[#EDEDEF]">{currentAsOfWeek}</span> · {t.clickHint}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-[#334155] bg-[#0B0F17] p-0.5 text-[13px]">
+              <div className="inline-flex rounded-lg border border-white/[0.12] bg-[#09090B] p-0.5 text-[13px]">
                 {[4, 8, 12, 26].map((w) => (
                   <button
                     key={w}
                     type="button"
                     onClick={() => setTailWeeks(w)}
                     className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                      tailWeeks === w ? "bg-[#172031] text-[#38BDF8]" : "text-[#9CA3AF]"
+                      tailWeeks === w ? "bg-white/[0.08] text-[#EDEDEF]" : "text-[#8B8D98]"
                     }`}
                   >
                     {w}W
@@ -381,7 +383,7 @@ export default function SectorRotationTab({
                   }
                   setIsPlaying((prev) => !prev);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#334155] bg-[#0B0F17] px-3 py-1.5 text-[13px] text-[#F3F4F6] hover:border-[#38BDF8]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF] hover:border-white/[0.26]"
               >
                 {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 {isPlaying ? t.pause : t.replay}
@@ -402,7 +404,7 @@ export default function SectorRotationTab({
           />
 
           <div className="mt-3 flex items-center gap-3">
-            <span className="text-[13px] text-[#9CA3AF]">{t.timeline}</span>
+            <span className="shrink-0 whitespace-nowrap text-[13px] text-[#8B8D98]">{t.timeline}</span>
             <input
               aria-label="RRG timeline week slider"
               type="range"
@@ -413,23 +415,23 @@ export default function SectorRotationTab({
                 setIsPlaying(false);
                 setEndStep(Number(e.target.value));
               }}
-              className="h-1.5 w-full accent-[#38BDF8]"
+              className="atlas-slider w-full"
             />
-            <span className="tabular-nums whitespace-nowrap text-[13px] text-[#F3F4F6]">
+            <span className="tabular-nums shrink-0 whitespace-nowrap text-[13px] text-[#EDEDEF]">
               {t.weekPrefix} {endStep}/{maxSteps}
             </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-4">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-4">
           {focusedSectorObj && (
             <>
               <div className="mb-3 flex items-baseline justify-between">
                 <div>
-                  <h2 className="text-base font-semibold text-[#F3F4F6]">
+                  <h2 className="text-base font-semibold text-[#EDEDEF]">
                     {focusedSectorObj.ticker} {t.relStrengthTitle}
                   </h2>
-                  <p className="text-[13px] text-[#9CA3AF]">
+                  <p className="text-[13px] text-[#8B8D98]">
                     {SECTOR_SHORT_NAMES[locale][focusedSectorObj.ticker] ?? focusedSectorObj.name}
                   </p>
                 </div>
@@ -438,17 +440,17 @@ export default function SectorRotationTab({
                 </span>
               </div>
 
-              <div className="mb-4 grid grid-cols-3 divide-x divide-[#1F2937] border-y border-[#1F2937] py-2.5 text-center">
+              <div className="mb-4 grid grid-cols-3 divide-x divide-white/[0.07] border-y border-white/[0.08] py-2.5 text-center">
                 {[
                   { label: t.vsSpy1m, val: focusedSectorObj.rel_1m_pct },
                   { label: t.vsSpy3m, val: focusedSectorObj.rel_3m_pct },
                   { label: t.vsSpyYtd, val: focusedSectorObj.rel_ytd_pct },
                 ].map((m) => (
                   <div key={m.label}>
-                    <div className="text-[13px] text-[#9CA3AF]">{m.label}</div>
+                    <div className="text-[13px] text-[#8B8D98]">{m.label}</div>
                     <div
                       className={`tabular-nums mt-0.5 text-sm font-semibold ${
-                        (m.val ?? 0) >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+                        (m.val ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
                       }`}
                     >
                       {m.val !== null ? `${m.val > 0 ? "+" : ""}${m.val.toFixed(2)}%` : "—"}
@@ -459,16 +461,16 @@ export default function SectorRotationTab({
 
               <EChartBox option={relCurveOption} height={220} />
 
-              <div className="mt-4 divide-y divide-[#1F2937] border-t border-[#1F2937] text-[13px]">
-                <div className="flex justify-between py-2 text-[#9CA3AF]">
+              <div className="mt-4 divide-y divide-white/[0.07] border-t border-white/[0.08] text-[13px]">
+                <div className="flex justify-between py-2 text-[#8B8D98]">
                   <span>{t.latestRatio}</span>
-                  <span className="tabular-nums font-medium text-[#F3F4F6]">
+                  <span className="tabular-nums font-medium text-[#EDEDEF]">
                     {focusedSectorObj.rs_ratio.toFixed(2)}
                   </span>
                 </div>
-                <div className="flex justify-between py-2 text-[#9CA3AF]">
+                <div className="flex justify-between py-2 text-[#8B8D98]">
                   <span>{t.latestMom}</span>
-                  <span className="tabular-nums font-medium text-[#F3F4F6]">
+                  <span className="tabular-nums font-medium text-[#EDEDEF]">
                     {focusedSectorObj.rs_momentum.toFixed(2)}
                   </span>
                 </div>
@@ -480,12 +482,12 @@ export default function SectorRotationTab({
 
       {/* Row 2: 11-Sector Table + Cross-Asset Correlation Matrix */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-6">
-          <h2 className="mb-3 text-base font-semibold text-[#F3F4F6]">{t.summaryTitle}</h2>
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-6">
+          <h2 className="mb-3 text-base font-semibold text-[#EDEDEF]">{t.summaryTitle}</h2>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-[13px]">
               <thead>
-                <tr className="border-b border-[#1F2937] text-[#9CA3AF]">
+                <tr className="border-b border-white/[0.08] text-[#8B8D98]">
                   <th className="py-2 pr-3 font-medium">{t.colSector}</th>
                   <th className="px-2 py-2 font-medium">{t.colQuad}</th>
                   <th className="px-2 py-2 font-medium">RS-Ratio</th>
@@ -493,29 +495,29 @@ export default function SectorRotationTab({
                   <th className="pl-2 py-2 font-medium">{t.colAlpha3m}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1F2937]">
+              <tbody className="divide-y divide-white/[0.07]">
                 {sectorsData.sectors.map((sec) => (
                   <tr
                     key={sec.ticker}
                     onClick={() => setSelectedSector(sec.ticker)}
-                    className={`cursor-pointer transition-colors duration-150 hover:bg-[#172031] ${
-                      sec.ticker === selectedSector ? "bg-[#172031]" : ""
+                    className={`cursor-pointer transition-colors duration-150 hover:bg-white/[0.04] ${
+                      sec.ticker === selectedSector ? "bg-white/[0.08]" : ""
                     }`}
                   >
                     <td className="py-2.5 pr-3">
-                      <span className="font-semibold text-[#F3F4F6]">{sec.ticker}</span>{" "}
-                      <span className="text-[#9CA3AF]">
+                      <span className="font-semibold text-[#EDEDEF]">{sec.ticker}</span>{" "}
+                      <span className="text-[#8B8D98]">
                         {SECTOR_SHORT_NAMES[locale][sec.ticker] ?? sec.name.replace(/ Select( Sector)? SPDR$/, "")}
                       </span>
                     </td>
                     <td className={`px-2 py-2.5 font-medium ${QUADRANT_BADGE[sec.quadrant] ?? ""}`}>
                       {QUADRANT_LABELS[locale][sec.quadrant] ?? sec.quadrant}
                     </td>
-                    <td className="tabular-nums px-2 py-2.5 text-[#F3F4F6]">{sec.rs_ratio.toFixed(2)}</td>
-                    <td className="tabular-nums px-2 py-2.5 text-[#F3F4F6]">{sec.rs_momentum.toFixed(2)}</td>
+                    <td className="tabular-nums px-2 py-2.5 text-[#EDEDEF]">{sec.rs_ratio.toFixed(2)}</td>
+                    <td className="tabular-nums px-2 py-2.5 text-[#EDEDEF]">{sec.rs_momentum.toFixed(2)}</td>
                     <td
                       className={`tabular-nums pl-2 py-2.5 font-medium ${
-                        (sec.rel_3m_pct ?? 0) >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+                        (sec.rel_3m_pct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
                       }`}
                     >
                       {sec.rel_3m_pct !== null
@@ -529,15 +531,15 @@ export default function SectorRotationTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-6">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-6">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#F3F4F6]">{t.corrTitle}</h2>
-              <p className="text-[13px] text-[#9CA3AF]">
+              <h2 className="text-base font-semibold text-[#EDEDEF]">{t.corrTitle}</h2>
+              <p className="text-[13px] text-[#8B8D98]">
                 {corrLabel} · {corrView.sample_days.toLocaleString()} {t.corrSubSuffix}
               </p>
             </div>
-            <div className="inline-flex rounded-lg border border-[#334155] bg-[#0B0F17] p-0.5 text-[13px]">
+            <div className="inline-flex rounded-lg border border-white/[0.12] bg-[#09090B] p-0.5 text-[13px]">
               {[
                 { key: "recent_60d", label: t.corr60d },
                 { key: "full_20y", label: t.corr20y },
@@ -548,7 +550,7 @@ export default function SectorRotationTab({
                   type="button"
                   onClick={() => setCorrWindow(opt.key as typeof corrWindow)}
                   className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                    corrWindow === opt.key ? "bg-[#172031] text-[#38BDF8]" : "text-[#9CA3AF]"
+                    corrWindow === opt.key ? "bg-white/[0.08] text-[#EDEDEF]" : "text-[#8B8D98]"
                   }`}
                 >
                   {opt.label}

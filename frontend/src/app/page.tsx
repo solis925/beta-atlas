@@ -119,22 +119,20 @@ export default function HomePage() {
     core?.meta.cnn_status !== "ok" || core?.meta.yf_status !== "ok";
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-[#F3F4F6]">
-      {/* Sticky Single-Line Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#1F2937] bg-[#0B0F17]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#38BDF8]/15 text-[#38BDF8]">
-              <Compass className="h-5 w-5" />
+    <div className="min-h-screen bg-[#09090B] text-[#EDEDEF]">
+      {/* Sticky Single-Line Top Bar (Linear x Koyfin hairline style) */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090B]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-white/[0.06] text-[#EDEDEF] ring-1 ring-white/[0.1]">
+              <Compass className="h-4 w-4" strokeWidth={1.6} />
             </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-[#F3F4F6]">BetaAtlas</h1>
-            </div>
+            <h1 className="text-[15px] font-semibold tracking-tight text-[#EDEDEF]">BetaAtlas</h1>
           </div>
 
           <nav
             aria-label="Primary dashboard sections"
-            className="flex items-center rounded-lg border border-[#1F2937] bg-[#111827] p-1 text-[13px]"
+            className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md bg-white/[0.03] p-0.5 text-[13px] ring-1 ring-white/[0.07] sm:gap-1"
           >
             {[
               { id: "sentiment", label: t.sentiment, icon: Activity },
@@ -148,38 +146,38 @@ export default function HomePage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id as ActiveTab)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors duration-150 ${
+                  className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-1.5 font-medium transition-colors duration-150 sm:gap-1.5 sm:px-3 ${
                     active
-                      ? "bg-[#172031] text-[#38BDF8]"
-                      : "text-[#9CA3AF] hover:text-[#F3F4F6]"
+                      ? "bg-white/[0.1] text-[#EDEDEF]"
+                      : "text-[#8B8D98] hover:text-[#EDEDEF]"
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  <span>{tab.label}</span>
+                  <Icon className="hidden h-3.5 w-3.5 sm:inline" strokeWidth={1.6} />
+                  <span className="whitespace-nowrap">{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex flex-wrap items-center gap-3 text-[13px] text-[#9CA3AF]">
+          <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#8B8D98]">
             {core && (
               <>
                 <div className="hidden xl:block">
                   {t.asOf}{" "}
-                  <span className="tabular-nums font-medium text-[#F3F4F6]">
+                  <span className="tabular-nums font-medium text-[#EDEDEF]">
                     {core.meta.latest_trading_day}
                   </span>
                 </div>
                 {fgScore !== undefined && fgRating && (
                   <div>
-                    {t.fgShort}:{" "}
-                    <span className="tabular-nums font-semibold text-[#F3F4F6]">
+                    {t.fgShort}{" "}
+                    <span className="tabular-nums font-medium text-[#EDEDEF]">
                       {fgScore.toFixed(1)}
                     </span>{" "}
-                    <span>({translateRating(fgRating, locale)})</span>
+                    <span>· {translateRating(fgRating, locale)}</span>
                   </div>
                 )}
-                <div className={isFallback ? "text-[#F59E0B]" : "text-[#10B981]"}>
+                <div className={isFallback ? "text-[#E5A84B]" : "text-[#34D399]"}>
                   {isFallback ? t.fallback : t.synced}
                 </div>
               </>
@@ -188,17 +186,17 @@ export default function HomePage() {
             <div
               role="group"
               aria-label="Language switcher"
-              className="inline-flex rounded-lg border border-[#334155] bg-[#111827] p-0.5 text-[13px]"
+              className="inline-flex items-center gap-0.5 rounded-md bg-white/[0.03] p-0.5 text-[13px] ring-1 ring-white/[0.07]"
             >
               {LOCALE_OPTIONS.map((opt) => (
                 <button
                   key={opt.code}
                   type="button"
                   onClick={() => setLocale(opt.code)}
-                  className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                  className={`rounded px-2 py-1 transition-colors duration-150 ${
                     locale === opt.code
-                      ? "bg-[#172031] font-semibold text-[#38BDF8]"
-                      : "text-[#9CA3AF] hover:text-[#F3F4F6]"
+                      ? "bg-white/[0.1] font-medium text-[#EDEDEF]"
+                      : "text-[#8B8D98] hover:text-[#EDEDEF]"
                   }`}
                 >
                   {opt.label}
@@ -211,8 +209,8 @@ export default function HomePage() {
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
         {coreError && (
-          <div className="mb-6 flex items-center gap-2 rounded-xl border border-[#EF4444]/40 bg-[#111827] p-4 text-sm text-[#FCA5A5]">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+          <div className="mb-6 flex items-center gap-2 rounded-lg border border-[#F87171]/30 bg-[#101013] p-4 text-sm text-[#FCA5A5]">
+            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.6} />
             <span>
               {t.loadFail}
               {coreError}
@@ -221,7 +219,7 @@ export default function HomePage() {
         )}
 
         {!core && !coreError && (
-          <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-12 text-center text-sm text-[#9CA3AF]">
+          <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-12 text-center text-sm text-[#8B8D98]">
             {t.loading}
           </div>
         )}
@@ -254,7 +252,7 @@ export default function HomePage() {
         )}
       </main>
 
-      <footer className="mx-auto mt-8 max-w-7xl border-t border-[#1F2937] px-4 py-6 text-[13px] text-[#9CA3AF] sm:px-6">
+      <footer className="mx-auto mt-10 max-w-7xl border-t border-white/[0.08] px-4 py-5 text-[13px] text-[#8B8D98] sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span>{t.footerLeft}</span>
           <span>{t.footerRight}</span>

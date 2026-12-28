@@ -28,11 +28,11 @@ type SortField =
   | "dist_52w_high_pct";
 
 function scoreColor(score: number): string {
-  if (score < 25) return "#EF4444";
+  if (score < 25) return "#F87171";
   if (score < 45) return "#F97316";
   if (score <= 55) return "#EAB308";
   if (score <= 75) return "#22C55E";
-  return "#10B981";
+  return "#34D399";
 }
 
 function fmtPct(v: number | null, showPlus = true): string {
@@ -70,25 +70,25 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
           center: ["50%", "66%"],
           axisLine: {
             lineStyle: {
-              width: 18,
+              width: 14,
               color: [
-                [0.25, "#EF4444"],
-                [0.45, "#F97316"],
-                [0.55, "#EAB308"],
-                [0.75, "#22C55E"],
-                [1, "#10B981"],
+                [0.25, "#D96666"],
+                [0.45, "#D98A4E"],
+                [0.55, "#C9A84C"],
+                [0.75, "#4E9F7E"],
+                [1, "#34B38A"],
               ],
             },
           },
           pointer: {
-            length: "62%",
-            width: 5,
-            itemStyle: { color: "#F3F4F6" },
+            length: "58%",
+            width: 3.5,
+            itemStyle: { color: "#EDEDEF" },
           },
           axisTick: { show: false },
-          splitLine: { length: 10, lineStyle: { color: "#0B0F17", width: 2 } },
+          splitLine: { length: 14, lineStyle: { color: "#101013", width: 2 } },
           axisLabel: {
-            color: "#9CA3AF",
+            color: "#8B8D98",
             fontSize: 11,
             distance: 22,
             formatter: (v: number) => {
@@ -98,7 +98,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
           },
           title: {
             offsetCenter: [0, "34%"],
-            color: "#9CA3AF",
+            color: "#8B8D98",
             fontSize: 13,
           },
           detail: {
@@ -123,23 +123,23 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#111827",
-        borderColor: "#334155",
-        textStyle: { color: "#F3F4F6", fontSize: 12 },
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#EDEDEF", fontSize: 12 },
       },
       grid: { left: 42, right: 16, top: 18, bottom: 28 },
       xAxis: {
         type: "category",
         data: dates,
-        axisLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11 },
+        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11 },
       },
       yAxis: {
         type: "value",
         min: 0,
         max: 100,
-        splitLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11 },
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11 },
       },
       series: [
         {
@@ -147,7 +147,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
           type: "line",
           data: scores,
           showSymbol: false,
-          lineStyle: { width: 2, color: "#38BDF8" },
+          lineStyle: { width: 2, color: "#6B9BF2" },
           areaStyle: {
             color: {
               type: "linear",
@@ -156,8 +156,8 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
               x2: 0,
               y2: 1,
               colorStops: [
-                { offset: 0, color: "rgba(56, 189, 248, 0.28)" },
-                { offset: 1, color: "rgba(56, 189, 248, 0.02)" },
+                { offset: 0, color: "rgba(107, 155, 242, 0.28)" },
+                { offset: 1, color: "rgba(107, 155, 242, 0.02)" },
               ],
             },
           },
@@ -168,13 +168,13 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
             data: [
               {
                 yAxis: 75,
-                lineStyle: { color: "#10B981" },
-                label: { position: "insideEndTop", formatter: t.greedMark, color: "#10B981", fontSize: 11 },
+                lineStyle: { color: "#34D399" },
+                label: { position: "insideEndTop", formatter: t.greedMark, color: "#34D399", fontSize: 11 },
               },
               {
                 yAxis: 25,
-                lineStyle: { color: "#EF4444" },
-                label: { position: "insideEndBottom", formatter: t.fearMark, color: "#EF4444", fontSize: 11 },
+                lineStyle: { color: "#F87171" },
+                label: { position: "insideEndBottom", formatter: t.fearMark, color: "#F87171", fontSize: 11 },
               },
             ],
           },
@@ -191,9 +191,9 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#111827",
-        borderColor: "#334155",
-        textStyle: { color: "#F3F4F6", fontSize: 12 },
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#EDEDEF", fontSize: 12 },
         formatter: (params: unknown) => {
           const item = Array.isArray(params) ? params[0] : params;
           const p = item as { dataIndex: number };
@@ -212,15 +212,15 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
       xAxis: {
         type: "category",
         data: labels,
-        axisLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11, interval: 0 },
+        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11, interval: 0 },
       },
       yAxis: {
         type: "value",
         name: t.annRetAxis,
-        nameTextStyle: { color: "#9CA3AF", fontSize: 11 },
-        splitLine: { lineStyle: { color: "#1F2937" } },
-        axisLabel: { color: "#9CA3AF", fontSize: 11, formatter: "{value}%" },
+        nameTextStyle: { color: "#8B8D98", fontSize: 11 },
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#8B8D98", fontSize: 11, formatter: "{value}%" },
       },
       series: [
         {
@@ -228,7 +228,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
           barWidth: "46%",
           data: values.map((v) => ({
             value: v,
-            itemStyle: { color: v >= 0 ? "#10B981" : "#EF4444", borderRadius: [4, 4, 0, 0] },
+            itemStyle: { color: v >= 0 ? "#34D399" : "#F87171", borderRadius: [4, 4, 0, 0] },
           })),
         },
       ],
@@ -270,15 +270,15 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
     <div className="space-y-6">
       {/* Row 1: CNN Gauge + History */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-5">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-5">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold text-[#F3F4F6]">{t.gaugeTitle}</h2>
-            <span className="text-[13px] text-[#9CA3AF]">{t.gaugeScale}</span>
+            <h2 className="text-base font-semibold text-[#EDEDEF]">{t.gaugeTitle}</h2>
+            <span className="text-[13px] text-[#8B8D98]">{t.gaugeScale}</span>
           </div>
 
           <EChartBox option={gaugeOption} height={220} />
 
-          <div className="mt-2 grid grid-cols-4 divide-x divide-[#1F2937] border-t border-[#1F2937] pt-4 text-center">
+          <div className="mt-2 grid grid-cols-4 divide-x divide-white/[0.07] border-t border-white/[0.08] pt-4 text-center">
             {[
               { label: t.prevClose, val: cur.previous_close },
               { label: t.weekAgo, val: cur.previous_1_week },
@@ -286,8 +286,8 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
               { label: t.yearAgo, val: cur.previous_1_year },
             ].map((item) => (
               <div key={item.label} className="px-2">
-                <div className="text-[13px] text-[#9CA3AF]">{item.label}</div>
-                <div className="tabular-nums mt-1 text-base font-semibold text-[#F3F4F6]">
+                <div className="text-[13px] text-[#8B8D98]">{item.label}</div>
+                <div className="tabular-nums mt-1 text-base font-semibold text-[#EDEDEF]">
                   {item.val !== null ? item.val.toFixed(1) : "—"}
                 </div>
               </div>
@@ -295,12 +295,12 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-7">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-7">
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-[#F3F4F6]">
+            <h2 className="text-base font-semibold text-[#EDEDEF]">
               {t.trajTitle} ({sentiment.history.length} {t.trajDays})
             </h2>
-            <span className="text-[13px] text-[#9CA3AF]">{t.trajNote}</span>
+            <span className="text-[13px] text-[#8B8D98]">{t.trajNote}</span>
           </div>
           <EChartBox option={historyOption} height={288} />
         </div>
@@ -308,12 +308,12 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
 
       {/* Row 2: 7 Underlying Indicators + Conditional Regime Stats */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-6">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-6">
           <div className="mb-4 flex items-baseline justify-between">
-            <h2 className="text-base font-semibold text-[#F3F4F6]">{t.driversTitle}</h2>
-            <span className="text-[13px] text-[#9CA3AF]">{t.driversSub}</span>
+            <h2 className="text-base font-semibold text-[#EDEDEF]">{t.driversTitle}</h2>
+            <span className="text-[13px] text-[#8B8D98]">{t.driversSub}</span>
           </div>
-          <div className="divide-y divide-[#1F2937]">
+          <div className="divide-y divide-white/[0.07]">
             {sentiment.indicators.map((ind) => {
               const sc = ind.score ?? 50;
               const barColor = scoreColor(sc);
@@ -322,17 +322,17 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
                 <div key={ind.key} className="py-3 first:pt-0 last:pb-0">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-medium text-[#F3F4F6]">{loc?.name ?? ind.name}</div>
-                      <div className="text-[13px] text-[#9CA3AF]">{loc?.desc ?? ind.description}</div>
+                      <div className="text-sm font-medium text-[#EDEDEF]">{loc?.name ?? ind.name}</div>
+                      <div className="text-[13px] text-[#8B8D98]">{loc?.desc ?? ind.description}</div>
                     </div>
                     <div className="text-right">
                       <div className="tabular-nums text-sm font-semibold" style={{ color: barColor }}>
                         {ind.score !== null ? ind.score.toFixed(1) : "—"}
                       </div>
-                      <div className="text-[13px] text-[#9CA3AF]">{translateRating(ind.rating, locale)}</div>
+                      <div className="text-[13px] text-[#8B8D98]">{translateRating(ind.rating, locale)}</div>
                     </div>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1F2937]">
+                  <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
                     <div
                       className="h-full rounded-full"
                       style={{ width: `${Math.min(100, Math.max(0, sc))}%`, backgroundColor: barColor }}
@@ -344,11 +344,11 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 lg:col-span-6">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-6">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#F3F4F6]">{t.regimeTitle}</h2>
-              <p className="text-[13px] text-[#9CA3AF]">
+              <h2 className="text-base font-semibold text-[#EDEDEF]">{t.regimeTitle}</h2>
+              <p className="text-[13px] text-[#8B8D98]">
                 {t.regimeWindow}: {sentiment.regime_stats?.window_start} – {sentiment.regime_stats?.window_end} (n=
                 {sentiment.regime_stats?.sample_days ?? 0})
               </p>
@@ -358,7 +358,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
                 aria-label="Select asset for regime analysis"
                 value={regimeTicker}
                 onChange={(e) => setRegimeTicker(e.target.value)}
-                className="rounded-lg border border-[#334155] bg-[#0B0F17] px-2.5 py-1.5 text-[13px] text-[#F3F4F6]"
+                className="rounded-lg border border-white/[0.12] bg-[#09090B] px-2.5 py-1.5 text-[13px] text-[#EDEDEF]"
               >
                 {(sentiment.regime_stats?.tickers ?? ["SPY"]).map((tk) => (
                   <option key={tk} value={tk}>
@@ -366,12 +366,12 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
                   </option>
                 ))}
               </select>
-              <div className="inline-flex rounded-lg border border-[#334155] bg-[#0B0F17] p-0.5 text-[13px]">
+              <div className="inline-flex rounded-lg border border-white/[0.12] bg-[#09090B] p-0.5 text-[13px]">
                 <button
                   type="button"
                   onClick={() => setRegimeMode("lagged_1d")}
                   className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                    regimeMode === "lagged_1d" ? "bg-[#172031] text-[#38BDF8]" : "text-[#9CA3AF]"
+                    regimeMode === "lagged_1d" ? "bg-white/[0.08] text-[#EDEDEF]" : "text-[#8B8D98]"
                   }`}
                 >
                   {t.nextDayBtn}
@@ -380,7 +380,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
                   type="button"
                   onClick={() => setRegimeMode("same_day")}
                   className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                    regimeMode === "same_day" ? "bg-[#172031] text-[#38BDF8]" : "text-[#9CA3AF]"
+                    regimeMode === "same_day" ? "bg-white/[0.08] text-[#EDEDEF]" : "text-[#8B8D98]"
                   }`}
                 >
                   {t.sameDayBtn}
@@ -391,27 +391,27 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
 
           <EChartBox option={regimeChartOption} height={330} />
 
-          <p className="mt-2 text-[13px] text-[#9CA3AF]">
+          <p className="mt-2 text-[13px] text-[#8B8D98]">
             {regimeMode === "lagged_1d" ? t.regimeNextHint : t.regimeSameHint}
           </p>
         </div>
       </section>
 
       {/* Row 3: Daily Anomaly & Technical Scanner */}
-      <section className="rounded-xl border border-[#1F2937] bg-[#111827] p-5">
+      <section className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-[#F3F4F6]">
+            <h2 className="text-base font-semibold text-[#EDEDEF]">
               {t.scannerTitle} ({scannerData.as_of})
             </h2>
-            <p className="text-[13px] text-[#9CA3AF]">{t.scannerSub}</p>
+            <p className="text-[13px] text-[#8B8D98]">{t.scannerSub}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Filter asset category"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="rounded-lg border border-[#334155] bg-[#0B0F17] px-3 py-1.5 text-[13px] text-[#F3F4F6]"
+              className="rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF]"
             >
               <option value="all">
                 {t.allCat} ({scannerData.scanner.length})
@@ -426,7 +426,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={t.searchPlaceholder}
-              className="rounded-lg border border-[#334155] bg-[#0B0F17] px-3 py-1.5 text-[13px] text-[#F3F4F6] placeholder-[#9CA3AF]"
+              className="rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF] placeholder-[#8B8D98]"
             />
           </div>
         </div>
@@ -434,7 +434,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-[#1F2937] text-[#9CA3AF]">
+              <tr className="border-b border-white/[0.08] text-[#8B8D98]">
                 {[
                   { key: "ticker", label: t.colAsset },
                   { key: "last_close", label: t.colClose },
@@ -449,7 +449,7 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
                     <button
                       type="button"
                       onClick={() => handleSort(col.key as SortField)}
-                      className="inline-flex items-center gap-1 hover:text-[#F3F4F6]"
+                      className="inline-flex items-center gap-1 hover:text-[#EDEDEF]"
                     >
                       {col.label}
                       {sortField === col.key ? (sortAsc ? " ↑" : " ↓") : ""}
@@ -458,59 +458,59 @@ export default function SentimentTab({ sentiment, scannerData, locale }: Sentime
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1F2937]">
+            <tbody className="divide-y divide-white/[0.07]">
               {filteredScanner.map((row) => {
                 const rsiAlert =
                   row.rsi_14 !== null && (row.rsi_14 >= 70 || row.rsi_14 <= 30);
                 const volAlert =
                   row.vol_zscore_20d !== null && Math.abs(row.vol_zscore_20d) >= 2;
                 return (
-                  <tr key={row.ticker} className="hover:bg-[#172031]/70">
+                  <tr key={row.ticker} className="hover:bg-white/[0.04]">
                     <td className="px-3 py-2.5">
-                      <div className="font-semibold text-[#F3F4F6]">{row.ticker}</div>
-                      <div className="max-w-[200px] truncate text-[13px] text-[#9CA3AF]">{row.name}</div>
+                      <div className="font-semibold text-[#EDEDEF]">{row.ticker}</div>
+                      <div className="max-w-[200px] truncate text-[13px] text-[#8B8D98]">{row.name}</div>
                     </td>
-                    <td className="tabular-nums px-3 py-2.5 text-[#F3F4F6]">
+                    <td className="tabular-nums px-3 py-2.5 text-[#EDEDEF]">
                       {row.last_close !== null ? row.last_close.toFixed(2) : "—"}
                     </td>
                     <td
                       className={`tabular-nums px-3 py-2.5 font-medium ${
-                        (row.chg_1d_pct ?? 0) >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+                        (row.chg_1d_pct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
                       }`}
                     >
                       {fmtPct(row.chg_1d_pct)}
                     </td>
                     <td
                       className={`tabular-nums px-3 py-2.5 ${
-                        (row.chg_5d_pct ?? 0) >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+                        (row.chg_5d_pct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
                       }`}
                     >
                       {fmtPct(row.chg_5d_pct)}
                     </td>
                     <td
                       className={`tabular-nums px-3 py-2.5 ${
-                        (row.chg_20d_pct ?? 0) >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+                        (row.chg_20d_pct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
                       }`}
                     >
                       {fmtPct(row.chg_20d_pct)}
                     </td>
                     <td
                       className={`tabular-nums px-3 py-2.5 ${
-                        rsiAlert ? "font-semibold text-[#F59E0B]" : "text-[#F3F4F6]"
+                        rsiAlert ? "font-semibold text-[#E5A84B]" : "text-[#EDEDEF]"
                       }`}
                     >
                       {row.rsi_14 !== null ? row.rsi_14.toFixed(1) : "—"}
                     </td>
                     <td
                       className={`tabular-nums px-3 py-2.5 ${
-                        volAlert ? "font-semibold text-[#38BDF8]" : "text-[#9CA3AF]"
+                        volAlert ? "font-semibold text-[#EDEDEF]" : "text-[#8B8D98]"
                       }`}
                     >
                       {row.vol_zscore_20d !== null
                         ? `${row.vol_zscore_20d > 0 ? "+" : ""}${row.vol_zscore_20d.toFixed(2)}σ`
                         : "—"}
                     </td>
-                    <td className="tabular-nums px-3 py-2.5 text-[#9CA3AF]">
+                    <td className="tabular-nums px-3 py-2.5 text-[#8B8D98]">
                       {fmtPct(row.dist_52w_high_pct, false)}
                     </td>
                   </tr>
