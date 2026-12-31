@@ -7,7 +7,7 @@ export interface PortfolioHolding {
   weight: number; // raw positive number; engine normalizes to sum=1
 }
 
-export type RebalanceMode = "monthly" | "buy_and_hold";
+export type RebalanceMode = "monthly" | "quarterly" | "buy_and_hold";
 export type BenchmarkKey = "SPY" | "QQQ" | "CLASSIC_60_40";
 
 export interface RiskContributionItem {
@@ -76,6 +76,15 @@ export interface PortfolioAnalysisResult {
   excessReturnAnnPct: number;
   trackingErrorPct: number;
   informationRatio: number;
+  beta: number;
+  annAlphaPct: number;
+  upCapturePct: number;
+  downCapturePct: number;
+  annualizedTurnoverPct: number;
+  totalCostDragPct: number;
+  txCostBps: number;
+  useShrinkage: boolean;
+  shrinkageIntensity: number;
   benchmarkCagrPct: number;
   benchmarkMaxDrawdownPct: number;
   monthlyHeatmap: { year: number; months: (number | null)[]; ytd: number | null }[];
@@ -149,25 +158,43 @@ export function computeDailyReturnsFromPrices(prices: number[]): number[] {
   return out;
 }
 
-export function simulatePortfolioReturns(
+export function simulatePortfolioReturnsWithStats(
   assetDailyReturns: number[][], // [assetIdx][dayIdx]
   weights: number[],
   datesAfterDay0: string[],
-  mode: RebalanceMode
-): number[] {
+  mode: RebalanceMode,
+  txCostBps: number = 0
+): { returns: number[]; annualizedTurnoverPct: number; totalCostDragPct: number } {
   const nAssets = assetDailyReturns.length;
   const nDays = datesAfterDay0.length;
-  if (nAssets === 0 || nDays === 0) return [];
+  if (nAssets === 0 || nDays === 0) {
+    return { returns: [], annualizedTurnoverPct: 0, totalCostDragPct: 0 };
+  }
+
+  const periodKey = (d: string) =>
+    mode === "quarterly"
+      ? `${d.slice(0, 4)}-Q${Math.floor((Number(d.slice(5, 7)) - 1) / 3) + 1}`
+      : d.slice(0, 7);
 
   const portReturns = new Array<number>(nDays);
   let curWeights = [...weights];
-  let prevMonth = datesAfterDay0[0].slice(0, 7);
+  let prevPeriod = periodKey(datesAfterDay0[0]);
+  let totalOneWayTurnover = 0;
+  let totalCostDrag = 0;
+  const costRate = Math.max(0, txCostBps) / 10000;
 
   for (let d = 0; d < nDays; d++) {
-    const curMonth = datesAfterDay0[d].slice(0, 7);
-    if (mode === "monthly" && curMonth !== prevMonth) {
+    let dayCost = 0;
+    const curPeriod = periodKey(datesAfterDay0[d]);
+    if (mode !== "buy_and_hold" && curPeriod !== prevPeriod) {
+      let absDiff = 0;
+      for (let i = 0; i < nAssets; i++) absDiff += Math.abs(weights[i] - curWeights[i]);
+      const oneWay = 0.5 * absDiff;
+      totalOneWayTurnover += oneWay;
+      dayCost = oneWay * costRate;
+      totalCostDrag += dayCost;
       curWeights = [...weights];
-      prevMonth = curMonth;
+      prevPeriod = curPeriod;
     }
 
     let dayRet = 0;
@@ -180,7 +207,7 @@ export function simulatePortfolioReturns(
       nextValues[i] = v;
       totalNext += v;
     }
-    portReturns[d] = dayRet;
+    portReturns[d] = dayRet - dayCost;
 
     if (totalNext > 0) {
       for (let i = 0; i < nAssets; i++) {
@@ -188,7 +215,21 @@ export function simulatePortfolioReturns(
       }
     }
   }
-  return portReturns;
+  const years = nDays / 252;
+  return {
+    returns: portReturns,
+    annualizedTurnoverPct: years > 0 ? (totalOneWayTurnover / years) * 100 : 0,
+    totalCostDragPct: totalCostDrag * 100,
+  };
+}
+
+export function simulatePortfolioReturns(
+  assetDailyReturns: number[][],
+  weights: number[],
+  datesAfterDay0: string[],
+  mode: RebalanceMode
+): number[] {
+  return simulatePortfolioReturnsWithStats(assetDailyReturns, weights, datesAfterDay0, mode, 0).returns;
 }
 
 export function equityAndDrawdown(dailyReturns: number[]): {
@@ -258,25 +299,16 @@ export function computeVaRAndCVaR(dailyReturns: number[], alpha: number): { varP
   return { varPct: varVal * 100, cvarPct: cvarVal * 100 };
 }
 
-export function computeRiskContributions(
+export function computeCovarianceMatrix(
   assetDailyReturns: number[][],
-  weights: number[],
-  tickers: string[]
-): RiskContributionItem[] {
-  const k = tickers.length;
-  if (k === 0 || assetDailyReturns[0].length < 2) {
-    return tickers.map((t, i) => ({
-      ticker: t,
-      weightPct: weights[i] * 100,
-      riskContributionPct: weights[i] * 100,
-    }));
-  }
-
-  const n = assetDailyReturns[0].length;
-  const means = assetDailyReturns.map((r) => mean(r));
-
-  // Sample covariance matrix
+  useShrinkage: boolean = false
+): { cov: number[][]; intensity: number } {
+  const k = assetDailyReturns.length;
+  const n = k > 0 ? assetDailyReturns[0].length : 0;
   const cov: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  if (k === 0 || n < 2) return { cov, intensity: 0 };
+
+  const means = assetDailyReturns.map((r) => mean(r));
   for (let i = 0; i < k; i++) {
     for (let j = i; j < k; j++) {
       let s = 0;
@@ -288,6 +320,112 @@ export function computeRiskContributions(
       cov[j][i] = c;
     }
   }
+  if (!useShrinkage || k < 2 || n < 5) return { cov, intensity: 0 };
+
+  // Ledoit-Wolf (2004) constant-correlation shrinkage target
+  const stds = Array.from({ length: k }, (_, i) => Math.sqrt(Math.max(1e-18, cov[i][i])));
+  let rSum = 0;
+  let pairs = 0;
+  for (let i = 0; i < k; i++) {
+    for (let j = i + 1; j < k; j++) {
+      rSum += cov[i][j] / (stds[i] * stds[j]);
+      pairs += 1;
+    }
+  }
+  const rBar = pairs > 0 ? rSum / pairs : 0;
+  const target: number[][] = Array.from({ length: k }, (_, i) =>
+    Array.from({ length: k }, (_, j) => (i === j ? cov[i][i] : rBar * stds[i] * stds[j]))
+  );
+
+  // Estimate shrinkage intensity delta using sample variance of cov entries
+  let piHat = 0;
+  for (let i = 0; i < k; i++) {
+    for (let j = 0; j < k; j++) {
+      let sumSq = 0;
+      for (let t = 0; t < n; t++) {
+        const prod = (assetDailyReturns[i][t] - means[i]) * (assetDailyReturns[j][t] - means[j]);
+        const d = prod - cov[i][j];
+        sumSq += d * d;
+      }
+      piHat += sumSq / n;
+    }
+  }
+  let gammaHat = 0;
+  for (let i = 0; i < k; i++) {
+    for (let j = 0; j < k; j++) {
+      const d = target[i][j] - cov[i][j];
+      gammaHat += d * d;
+    }
+  }
+  const delta = gammaHat > 1e-18 ? Math.max(0, Math.min(1, piHat / (n * gammaHat))) : 0;
+  const shrunk: number[][] = Array.from({ length: k }, (_, i) =>
+    Array.from({ length: k }, (_, j) => delta * target[i][j] + (1 - delta) * cov[i][j])
+  );
+  return { cov: shrunk, intensity: delta };
+}
+
+export function computeBenchmarkAttribution(
+  portReturns: number[],
+  benchReturns: number[],
+  dailyRf: number = 0
+): { beta: number; annAlphaPct: number; upCapturePct: number; downCapturePct: number } {
+  const n = Math.min(portReturns.length, benchReturns.length);
+  if (n < 2) return { beta: 0, annAlphaPct: 0, upCapturePct: 0, downCapturePct: 0 };
+
+  const pMean = mean(portReturns.slice(0, n));
+  const bMean = mean(benchReturns.slice(0, n));
+  let covPB = 0;
+  let varB = 0;
+  let sumUpP = 0;
+  let sumUpB = 0;
+  let sumDownP = 0;
+  let sumDownB = 0;
+  let upDays = 0;
+  let downDays = 0;
+
+  for (let i = 0; i < n; i++) {
+    const dp = portReturns[i] - pMean;
+    const db = benchReturns[i] - bMean;
+    covPB += dp * db;
+    varB += db * db;
+    if (benchReturns[i] > 0) {
+      sumUpP += portReturns[i];
+      sumUpB += benchReturns[i];
+      upDays += 1;
+    } else if (benchReturns[i] < 0) {
+      sumDownP += portReturns[i];
+      sumDownB += benchReturns[i];
+      downDays += 1;
+    }
+  }
+  const beta = varB > 1e-16 ? covPB / varB : 0;
+  const annAlpha = (pMean - dailyRf - beta * (bMean - dailyRf)) * 252;
+  const upCapture = upDays > 0 && Math.abs(sumUpB) > 1e-12 ? (sumUpP / sumUpB) * 100 : 0;
+  const downCapture = downDays > 0 && Math.abs(sumDownB) > 1e-12 ? (sumDownP / sumDownB) * 100 : 0;
+  return {
+    beta: Number(beta.toFixed(2)),
+    annAlphaPct: Number((annAlpha * 100).toFixed(2)),
+    upCapturePct: Number(upCapture.toFixed(1)),
+    downCapturePct: Number(downCapture.toFixed(1)),
+  };
+}
+
+export function computeRiskContributions(
+  assetDailyReturns: number[][],
+  weights: number[],
+  tickers: string[],
+  useShrinkage: boolean = false
+): RiskContributionItem[] {
+  const k = tickers.length;
+  if (k === 0 || assetDailyReturns[0].length < 2) {
+    return tickers.map((t, i) => ({
+      ticker: t,
+      weightPct: weights[i] * 100,
+      riskContributionPct: weights[i] * 100,
+    }));
+  }
+
+  const { cov } = computeCovarianceMatrix(assetDailyReturns, useShrinkage);
 
   // Sigma * w
   const sigmaW = new Array<number>(k).fill(0);
@@ -331,27 +469,17 @@ function computeEfficientFrontier(
   assetDailyReturns: number[][],
   currentWeights: number[],
   tickers: string[],
-  riskFreeRate: number
+  riskFreeRate: number,
+  useShrinkage: boolean = false
 ): PortfolioAnalysisResult["frontier"] {
   const k = tickers.length;
   if (k < 2 || k > 12 || assetDailyReturns[0].length < 20) return null;
 
-  const n = assetDailyReturns[0].length;
   const meanDaily = assetDailyReturns.map((r) => mean(r));
   const annMean = meanDaily.map((m) => m * 252);
 
-  const covAnn: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0));
-  for (let i = 0; i < k; i++) {
-    for (let j = i; j < k; j++) {
-      let s = 0;
-      for (let t = 0; t < n; t++) {
-        s += (assetDailyReturns[i][t] - meanDaily[i]) * (assetDailyReturns[j][t] - meanDaily[j]);
-      }
-      const c = (s / (n - 1)) * 252;
-      covAnn[i][j] = c;
-      covAnn[j][i] = c;
-    }
-  }
+  const { cov } = computeCovarianceMatrix(assetDailyReturns, useShrinkage);
+  const covAnn: number[][] = cov.map((row) => row.map((v) => v * 252));
 
   const evalWeights = (w: number[]): FrontierPoint => {
     let ret = 0;
@@ -514,6 +642,8 @@ export function analyzePortfolio(
     rebalanceMode?: RebalanceMode;
     benchmark?: BenchmarkKey;
     riskFreeRatePct?: number;
+    txCostBps?: number;
+    useShrinkage?: boolean;
   } = {}
 ): PortfolioAnalysisResult | null {
   const normalized = normalizeHoldings(holdingsInput);
@@ -522,6 +652,8 @@ export function analyzePortfolio(
   const rebalanceMode = options.rebalanceMode ?? "monthly";
   const benchmark = options.benchmark ?? "SPY";
   const rf = (options.riskFreeRatePct ?? 0) / 100;
+  const txCostBps = Math.max(0, options.txCostBps ?? 0);
+  const useShrinkage = options.useShrinkage ?? false;
 
   const assetMetaMap = new Map(pricesData.assets.map((a) => [a.ticker, a]));
   const totalDays = pricesData.dates.length;
@@ -550,7 +682,8 @@ export function analyzePortfolio(
     return computeDailyReturnsFromPrices(series);
   });
 
-  const portReturns = simulatePortfolioReturns(assetDailyReturns, weights, datesAfterDay0, rebalanceMode);
+  const sim = simulatePortfolioReturnsWithStats(assetDailyReturns, weights, datesAfterDay0, rebalanceMode, txCostBps);
+  const portReturns = sim.returns;
   const benchReturns = computeBenchmarkReturns(pricesData, startIdx, endIdx, benchmark, rebalanceMode);
 
   const portCurve = equityAndDrawdown(portReturns);
@@ -585,6 +718,8 @@ export function analyzePortfolio(
   const trackingError = stdSample(activeReturns) * Math.sqrt(252);
   const excessAnn = cagr - benchCagr;
   const infoRatio = trackingError > 1e-8 ? excessAnn / trackingError : 0;
+  const attr = computeBenchmarkAttribution(portReturns, benchReturns, dailyRf);
+  const { intensity: shrinkageIntensity } = computeCovarianceMatrix(assetDailyReturns, useShrinkage);
 
   // Historical Crisis Stress Tests with strict Missing History Contract
   const stressTests: StressScenarioResult[] = STRESS_WINDOWS.map((win) => {
@@ -694,8 +829,8 @@ export function analyzePortfolio(
     };
   });
 
-  const riskContributions = computeRiskContributions(assetDailyReturns, weights, tickers);
-  const frontier = computeEfficientFrontier(assetDailyReturns, weights, tickers, rf);
+  const riskContributions = computeRiskContributions(assetDailyReturns, weights, tickers, useShrinkage);
+  const frontier = computeEfficientFrontier(assetDailyReturns, weights, tickers, rf, useShrinkage);
   const rollingStats = [
     computeRollingWindowStat(portReturns, 252, "Rolling 1Y (252D)"),
     computeRollingWindowStat(portReturns, 756, "Rolling 3Y (756D)"),
@@ -723,6 +858,15 @@ export function analyzePortfolio(
     excessReturnAnnPct: Number((excessAnn * 100).toFixed(2)),
     trackingErrorPct: Number((trackingError * 100).toFixed(2)),
     informationRatio: Number(infoRatio.toFixed(2)),
+    beta: attr.beta,
+    annAlphaPct: attr.annAlphaPct,
+    upCapturePct: attr.upCapturePct,
+    downCapturePct: attr.downCapturePct,
+    annualizedTurnoverPct: Number(sim.annualizedTurnoverPct.toFixed(1)),
+    totalCostDragPct: Number(sim.totalCostDragPct.toFixed(2)),
+    txCostBps,
+    useShrinkage,
+    shrinkageIntensity: Number(shrinkageIntensity.toFixed(3)),
     benchmarkCagrPct: Number((benchCagr * 100).toFixed(2)),
     benchmarkMaxDrawdownPct: Number(benchCurve.maxDrawdownPct.toFixed(2)),
     monthlyHeatmap: buildMonthlyHeatmap(dates, portReturns),
@@ -773,7 +917,7 @@ export function buildMarkdownReport(
       ``,
       `- **統計區間**：${result.commonStartDate} 至 ${result.endDate}（共 ${result.tradingDays} 個交易日）`,
       `- **持倉配置**：${holdingsLine}`,
-      `- **再平衡模式**：${rebalanceMode === "monthly" ? "每月固定權重" : "買入並持有"} | **對比基準**：${benchmark}`,
+      `- **再平衡模式**：${rebalanceMode === "monthly" ? "每月固定權重" : rebalanceMode === "quarterly" ? "每季固定權重" : "買入並持有"} | **對比基準**：${benchmark} | **單邊交易成本**：${result.txCostBps} bps`,
       ``,
       `## 核心風險指標`,
       `| 指標 | 數值 |`,
@@ -781,6 +925,10 @@ export function buildMarkdownReport(
       `| 年化報酬 (CAGR) | ${result.cagrPct}%（基準：${result.benchmarkCagrPct}%） |`,
       `| 年化波動率 | ${result.annVolPct}% |`,
       `| Sharpe / Sortino / Calmar | ${result.sharpe} / ${result.sortino} / ${result.calmar} |`,
+      `| Beta / 年化 Alpha | ${result.beta} / ${result.annAlphaPct}% |`,
+      `| Up / Down Capture | ${result.upCapturePct}% / ${result.downCapturePct}% |`,
+      `| 年化換手率 / 累計成本拖累 | ${result.annualizedTurnoverPct}% / ${result.totalCostDragPct}% |`,
+      `| 協方差估算器 | ${result.useShrinkage ? `Ledoit-Wolf 收縮 (δ=${result.shrinkageIntensity})` : "樣本協方差"} |`,
       `| 最大回撤 | ${result.maxDrawdownPct}%（最長水下：${result.maxUnderwaterDays} 天） |`,
       `| 單日 VaR / CVaR (95%) | ${result.var95Pct}% / ${result.cvar95Pct}% |`,
       `| 單日 VaR / CVaR (99%) | ${result.var99Pct}% / ${result.cvar99Pct}% |`,
@@ -805,7 +953,7 @@ export function buildMarkdownReport(
       ``,
       `- **统计区间**：${result.commonStartDate} 至 ${result.endDate}（共 ${result.tradingDays} 个交易日）`,
       `- **持仓配置**：${holdingsLine}`,
-      `- **再平衡模式**：${rebalanceMode === "monthly" ? "每月固定权重" : "买入并持有"} | **对比基准**：${benchmark}`,
+      `- **再平衡模式**：${rebalanceMode === "monthly" ? "每月固定权重" : rebalanceMode === "quarterly" ? "每季固定权重" : "买入并持有"} | **对比基准**：${benchmark} | **单边交易成本**：${result.txCostBps} bps`,
       ``,
       `## 核心风险指标`,
       `| 指标 | 数值 |`,
@@ -813,6 +961,10 @@ export function buildMarkdownReport(
       `| 年化回报 (CAGR) | ${result.cagrPct}%（基准：${result.benchmarkCagrPct}%） |`,
       `| 年化波动率 | ${result.annVolPct}% |`,
       `| Sharpe / Sortino / Calmar | ${result.sharpe} / ${result.sortino} / ${result.calmar} |`,
+      `| Beta / 年化 Alpha | ${result.beta} / ${result.annAlphaPct}% |`,
+      `| Up / Down Capture | ${result.upCapturePct}% / ${result.downCapturePct}% |`,
+      `| 年化换手率 / 累计成本拖累 | ${result.annualizedTurnoverPct}% / ${result.totalCostDragPct}% |`,
+      `| 协方差估算器 | ${result.useShrinkage ? `Ledoit-Wolf 收缩 (δ=${result.shrinkageIntensity})` : "样本协方差"} |`,
       `| 最大回撤 | ${result.maxDrawdownPct}%（最长水下：${result.maxUnderwaterDays} 天） |`,
       `| 单日 VaR / CVaR (95%) | ${result.var95Pct}% / ${result.cvar95Pct}% |`,
       `| 单日 VaR / CVaR (99%) | ${result.var99Pct}% / ${result.cvar99Pct}% |`,
@@ -836,7 +988,7 @@ export function buildMarkdownReport(
     ``,
     `- **Period**: ${result.commonStartDate} to ${result.endDate} (${result.tradingDays} trading days)`,
     `- **Holdings**: ${holdingsLine}`,
-    `- **Rebalance**: ${rebalanceMode} | **Benchmark**: ${benchmark}`,
+    `- **Rebalance**: ${rebalanceMode} | **Benchmark**: ${benchmark} | **One-Way Tx Cost**: ${result.txCostBps} bps`,
     ``,
     `## Key Risk Metrics`,
     `| Metric | Value |`,
@@ -844,6 +996,10 @@ export function buildMarkdownReport(
     `| CAGR | ${result.cagrPct}% (Benchmark: ${result.benchmarkCagrPct}%) |`,
     `| Annualized Volatility | ${result.annVolPct}% |`,
     `| Sharpe / Sortino / Calmar | ${result.sharpe} / ${result.sortino} / ${result.calmar} |`,
+    `| Beta / Ann. Alpha | ${result.beta} / ${result.annAlphaPct}% |`,
+    `| Up / Down Capture | ${result.upCapturePct}% / ${result.downCapturePct}% |`,
+    `| Ann. Turnover / Cost Drag | ${result.annualizedTurnoverPct}% / ${result.totalCostDragPct}% |`,
+    `| Covariance Estimator | ${result.useShrinkage ? `Ledoit-Wolf Shrinkage (delta=${result.shrinkageIntensity})` : "Sample Covariance"} |`,
     `| Max Drawdown | ${result.maxDrawdownPct}% (Max Underwater: ${result.maxUnderwaterDays} days) |`,
     `| Daily VaR / CVaR (95%) | ${result.var95Pct}% / ${result.cvar95Pct}% |`,
     `| Daily VaR / CVaR (99%) | ${result.var99Pct}% / ${result.cvar99Pct}% |`,

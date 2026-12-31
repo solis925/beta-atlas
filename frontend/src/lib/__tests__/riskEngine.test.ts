@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   analyzePortfolio,
   buildMarkdownReport,
+  computeBenchmarkAttribution,
+  computeCovarianceMatrix,
   computeDailyReturnsFromPrices,
   computeRiskContributions,
   computeVaRAndCVaR,
   equityAndDrawdown,
   normalizeHoldings,
+  simulatePortfolioReturnsWithStats,
 } from "../riskEngine";
 import type { SentimentHistoryPoint, UniversePricesPayload } from "../types";
 
@@ -144,5 +147,49 @@ describe("riskEngine mathematical invariants", () => {
     const rMut = analyzePortfolio(universe, [{ ticker: "SPY", weight: 100 }], sentMutated);
 
     expect(rBase!.regimeAttribution).toEqual(rMut!.regimeAttribution);
+  });
+
+  it("tracks turnover and transaction cost drag monotonically across rebalance modes", () => {
+    const universe = makeSyntheticUniverse();
+    const dates = universe.dates.slice(1);
+    const spyR = computeDailyReturnsFromPrices(universe.series.SPY.map((v) => v ?? 0));
+    const iefR = computeDailyReturnsFromPrices(universe.series.IEF.map((v) => v ?? 0));
+
+    const bh = simulatePortfolioReturnsWithStats([spyR, iefR], [0.6, 0.4], dates, "buy_and_hold", 20);
+    expect(bh.annualizedTurnoverPct).toBe(0);
+    expect(bh.totalCostDragPct).toBe(0);
+
+    const m0 = simulatePortfolioReturnsWithStats([spyR, iefR], [0.6, 0.4], dates, "monthly", 0);
+    const m20 = simulatePortfolioReturnsWithStats([spyR, iefR], [0.6, 0.4], dates, "monthly", 20);
+    const q20 = simulatePortfolioReturnsWithStats([spyR, iefR], [0.6, 0.4], dates, "quarterly", 20);
+    expect(m20.annualizedTurnoverPct).toBeGreaterThan(0);
+    expect(m20.totalCostDragPct).toBeGreaterThan(0);
+    expect(q20.annualizedTurnoverPct).toBeLessThan(m20.annualizedTurnoverPct);
+
+    const eq0 = equityAndDrawdown(m0.returns).equity.at(-1)!;
+    const eq20 = equityAndDrawdown(m20.returns).equity.at(-1)!;
+    expect(eq20).toBeLessThan(eq0);
+  });
+
+  it("computes exact Beta=1, Alpha=0, Up/Down Capture=100 for benchmark vs itself", () => {
+    const sample = [0.01, -0.015, 0.02, -0.005, 0.008, -0.012, 0.004];
+    const attr = computeBenchmarkAttribution(sample, sample, 0);
+    expect(attr.beta).toBeCloseTo(1.0, 2);
+    expect(attr.annAlphaPct).toBeCloseTo(0.0, 2);
+    expect(attr.upCapturePct).toBeCloseTo(100.0, 1);
+    expect(attr.downCapturePct).toBeCloseTo(100.0, 1);
+  });
+
+  it("keeps Ledoit-Wolf shrinkage intensity in [0,1] and risk contributions summing to 100%", () => {
+    const r1 = [0.01, -0.02, 0.015, -0.005, 0.02, -0.01, 0.007, -0.008];
+    const r2 = [-0.005, 0.01, -0.004, 0.006, -0.003, 0.004, -0.002, 0.005];
+    const { cov, intensity } = computeCovarianceMatrix([r1, r2], true);
+    expect(intensity).toBeGreaterThanOrEqual(0);
+    expect(intensity).toBeLessThanOrEqual(1);
+    expect(cov[0][1]).toBeCloseTo(cov[1][0], 12);
+
+    const rc = computeRiskContributions([r1, r2], [0.6, 0.4], ["SPY", "IEF"], true);
+    const sumRc = rc.reduce((acc, item) => acc + item.riskContributionPct, 0);
+    expect(sumRc).toBeCloseTo(100.0, 6);
   });
 });

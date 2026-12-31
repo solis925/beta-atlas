@@ -51,6 +51,8 @@ export default function PortfolioLabTab({
   const [rebalanceMode, setRebalanceMode] = useState<RebalanceMode>("monthly");
   const [benchmark, setBenchmark] = useState<BenchmarkKey>("SPY");
   const [riskFreeRatePct, setRiskFreeRatePct] = useState<number>(0);
+  const [txCostBps, setTxCostBps] = useState<number>(0);
+  const [useShrinkage, setUseShrinkage] = useState<boolean>(false);
   const [tickerToAdd, setTickerToAdd] = useState<string>("GLD");
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
@@ -74,8 +76,10 @@ export default function PortfolioLabTab({
       rebalanceMode,
       benchmark,
       riskFreeRatePct,
+      txCostBps,
+      useShrinkage,
     });
-  }, [pricesData, holdings, sentimentHistory, rebalanceMode, benchmark, riskFreeRatePct]);
+  }, [pricesData, holdings, sentimentHistory, rebalanceMode, benchmark, riskFreeRatePct, txCostBps, useShrinkage]);
 
   const equityOption: EChartsOption = useMemo(() => {
     if (!analysis) return {};
@@ -527,6 +531,7 @@ export default function PortfolioLabTab({
                 className="mt-1 w-full rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-2 text-[13px] text-[#EDEDEF]"
               >
                 <option value="monthly">{t.rebalMonthly}</option>
+                <option value="quarterly">{t.rebalQtr}</option>
                 <option value="buy_and_hold">{t.rebalBh}</option>
               </select>
             </label>
@@ -555,6 +560,33 @@ export default function PortfolioLabTab({
                 <option value={2}>2.0%</option>
                 <option value={4}>4.0%</option>
               </select>
+            </label>
+
+            <label className="block text-[13px] text-[#8B8D98]">
+              <span className="flex items-center justify-between">
+                <span>{t.txCostLabel}</span>
+                <span className="tabular-nums text-[#EDEDEF] font-medium">{txCostBps} bps</span>
+              </span>
+              <input
+                aria-label="One-way transaction cost in basis points"
+                type="range"
+                min={0}
+                max={50}
+                step={1}
+                value={txCostBps}
+                onChange={(e) => setTxCostBps(Number(e.target.value))}
+                className="mt-2 h-1.5 w-full accent-[#EDEDEF]"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.08] bg-[#09090B] px-3 py-2 text-[12px] text-[#EDEDEF]">
+              <input
+                type="checkbox"
+                checked={useShrinkage}
+                onChange={(e) => setUseShrinkage(e.target.checked)}
+                className="accent-[#6B9BF2]"
+              />
+              <span>{t.shrinkLabel}</span>
             </label>
           </div>
         </div>
@@ -606,6 +638,39 @@ export default function PortfolioLabTab({
                 <div className="text-[13px] text-[#8B8D98]">{kpi.label}</div>
                 <div className={`tabular-nums mt-1 text-lg font-semibold ${kpi.tone}`}>{kpi.val}</div>
                 <div className="tabular-nums mt-0.5 text-[13px] text-[#8B8D98]">{kpi.sub}</div>
+              </div>
+            ))}
+          </section>
+
+          {/* Institutional Attribution & Friction Strip */}
+          <section className="grid grid-cols-2 divide-y divide-white/[0.07] rounded-lg border border-white/[0.08] bg-[#101013] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            {[
+              {
+                label: t.kpiBeta,
+                val: `${analysis.beta.toFixed(2)} / ${analysis.annAlphaPct > 0 ? "+" : ""}${analysis.annAlphaPct.toFixed(2)}%`,
+                tone: analysis.annAlphaPct >= 0 ? "text-[#34D399]" : "text-[#F87171]",
+              },
+              {
+                label: t.kpiCapture,
+                val: `${analysis.upCapturePct.toFixed(1)}% / ${analysis.downCapturePct.toFixed(1)}%`,
+                tone: "text-[#EDEDEF]",
+              },
+              {
+                label: t.kpiTurnover,
+                val: `${analysis.annualizedTurnoverPct.toFixed(1)}% / -${analysis.totalCostDragPct.toFixed(2)}%`,
+                tone: analysis.totalCostDragPct > 0 ? "text-[#E5A84B]" : "text-[#8B8D98]",
+              },
+              {
+                label: t.kpiCov,
+                val: analysis.useShrinkage
+                  ? `${t.covShrunk} (δ=${analysis.shrinkageIntensity.toFixed(2)})`
+                  : t.covSample,
+                tone: "text-[#6B9BF2]",
+              },
+            ].map((item) => (
+              <div key={item.label} className="px-4 py-3">
+                <div className="text-[12px] text-[#8B8D98]">{item.label}</div>
+                <div className={`tabular-nums mt-0.5 text-sm font-semibold ${item.tone}`}>{item.val}</div>
               </div>
             ))}
           </section>
