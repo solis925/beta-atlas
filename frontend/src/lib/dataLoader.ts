@@ -44,11 +44,16 @@ export async function loadCoreData(): Promise<CoreDashboardData> {
 export async function loadUniversePrices(): Promise<UniversePricesPayload> {
   if (cachedUniverse) return cachedUniverse;
   if (!inflightUniverse) {
-    inflightUniverse = fetchJson<UniversePricesPayload>("universe_prices.json").then((payload) => {
-      cachedUniverse = payload;
-      inflightUniverse = null;
-      return payload;
-    });
+    inflightUniverse = fetchJson<UniversePricesPayload>("universe_prices.json")
+      .then((payload) => {
+        cachedUniverse = payload;
+        inflightUniverse = null;
+        return payload;
+      })
+      .catch((err: unknown) => {
+        inflightUniverse = null;
+        throw err;
+      });
   }
   return inflightUniverse;
 }

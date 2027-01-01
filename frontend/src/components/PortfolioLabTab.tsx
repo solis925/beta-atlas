@@ -1,25 +1,29 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
-import { Check, Copy, Download, Plus, Share2, Trash2 } from "lucide-react";
+import { Check, Copy, Download, FileSpreadsheet, Plus, Share2, Trash2 } from "lucide-react";
 import EChartBox from "./EChartBox";
+import PortfolioKpiGrid from "./portfolio/PortfolioKpiGrid";
+import PortfolioChartsExtra from "./portfolio/PortfolioChartsExtra";
 import {
-  MONTH_LABELS_BY_LOCALE,
-  PRESET_LABELS,
-  STRESS_SCENARIO_LABELS,
-  TEXT,
-  translateRating,
-  type Locale,
-} from "@/lib/i18n";
+  MonthlyHeatmapSection,
+  RegimeAndRollingColumn,
+  StressTestsCard,
+} from "./portfolio/PortfolioTablesSection";
+import { PRESET_LABELS, TEXT, type Locale } from "@/lib/i18n";
+import { PORTFOLIO_EXTRA_TEXT } from "@/lib/i18nPortfolio";
 import {
   analyzePortfolio,
+  buildBacktestCsv,
   buildMarkdownReport,
+  safeZero,
   type BenchmarkKey,
   type PortfolioHolding,
   type RebalanceMode,
 } from "@/lib/riskEngine";
-import type { SentimentHistoryPoint, UniversePricesPayload } from "@/lib/types";
+import { getChartPalette, type ThemeMode } from "@/lib/theme";
+import type { PresetPortfolio, SentimentHistoryPoint, UniversePricesPayload } from "@/lib/types";
 
 interface PortfolioLabTabProps {
   pricesData: UniversePricesPayload | null;
@@ -28,16 +32,47 @@ interface PortfolioLabTabProps {
   holdings: PortfolioHolding[];
   onChangeHoldings: (next: PortfolioHolding[]) => void;
   locale: Locale;
+  theme?: ThemeMode;
+  initialAddTicker?: string | null;
+  onConsumeAddTicker?: () => void;
+  presetSignal?: { id: string; nonce: number } | null;
+  onConsumePresetSignal?: () => void;
 }
 
-function cellBg(val: number | null): string {
-  if (val === null) return "bg-transparent text-[#8B8D98]";
-  if (val >= 6) return "bg-[#1A4D3E] text-[#D1FAE5]";
-  if (val >= 2) return "bg-[#153A2F] text-[#A7F3D0]";
-  if (val > 0) return "bg-[#122620] text-[#86EFAC]";
-  if (val <= -6) return "bg-[#5C2424] text-[#FEE2E2]";
-  if (val <= -2) return "bg-[#3F1A1A] text-[#FECACA]";
-  return "bg-[#261414] text-[#FCA5A5]";
+const WINDOW_OPTIONS: { label: string; value: number | null }[] = [
+  { label: "1Y", value: 1 },
+  { label: "3Y", value: 3 },
+  { label: "5Y", value: 5 },
+  { label: "10Y", value: 10 },
+  { label: "MAX", value: null },
+];
+
+function matchActivePresetId(
+  holdings: PortfolioHolding[],
+  presets: PresetPortfolio[]
+): string | null {
+  const positive = holdings.filter((h) => Number.isFinite(h.weight) && h.weight > 0);
+  const sum = positive.reduce((acc, h) => acc + h.weight, 0);
+  if (sum <= 0) return null;
+  const currentMap = new Map<string, number>();
+  for (const h of positive) {
+    const key = h.ticker.toUpperCase();
+    currentMap.set(key, (currentMap.get(key) ?? 0) + (h.weight / sum) * 100);
+  }
+  for (const preset of presets) {
+    const entries = Object.entries(preset.weights).filter(([, w]) => w > 0);
+    if (entries.length !== currentMap.size) continue;
+    const pSum = entries.reduce((acc, [, w]) => acc + w, 0);
+    if (pSum <= 0) continue;
+    const isMatch = entries.every(([ticker, w]) => {
+      const curPct = currentMap.get(ticker.toUpperCase());
+      if (curPct === undefined) return false;
+      const targetPct = (w / pSum) * 100;
+      return Math.abs(curPct - targetPct) <= 0.5;
+    });
+    if (isMatch) return preset.id;
+  }
+  return null;
 }
 
 export default function PortfolioLabTab({
@@ -47,23 +82,90 @@ export default function PortfolioLabTab({
   holdings,
   onChangeHoldings,
   locale,
+  theme = "dark",
+  initialAddTicker = null,
+  onConsumeAddTicker,
+  presetSignal = null,
+  onConsumePresetSignal,
 }: PortfolioLabTabProps) {
   const [rebalanceMode, setRebalanceMode] = useState<RebalanceMode>("monthly");
   const [benchmark, setBenchmark] = useState<BenchmarkKey>("SPY");
   const [riskFreeRatePct, setRiskFreeRatePct] = useState<number>(0);
   const [txCostBps, setTxCostBps] = useState<number>(0);
   const [useShrinkage, setUseShrinkage] = useState<boolean>(false);
+  const [windowYears, setWindowYears] = useState<number | null>(null);
   const [tickerToAdd, setTickerToAdd] = useState<string>("GLD");
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
+  const [highlightedTicker, setHighlightedTicker] = useState<string | null>(null);
+  const [tickerBanner, setTickerBanner] = useState<string | null>(null);
+
+  const lastPresetNonceRef = useRef<number | null>(null);
+  const holdingsRef = useRef<PortfolioHolding[]>(holdings);
+  holdingsRef.current = holdings;
 
   const t = TEXT[locale].portfolio;
-  const monthLabels = MONTH_LABELS_BY_LOCALE[locale];
+  const tx = PORTFOLIO_EXTRA_TEXT[locale];
+  const palette = useMemo(() => getChartPalette(theme), [theme]);
 
   const investableAssets = useMemo(
     () => (pricesData ? pricesData.assets.filter((a) => a.investable) : []),
     [pricesData]
   );
+
+  const activePresetId = useMemo(
+    () => (pricesData ? matchActivePresetId(holdings, pricesData.presets) : null),
+    [holdings, pricesData]
+  );
+
+  useEffect(() => {
+    if (!initialAddTicker || !pricesData) return;
+    const normalizedTicker = initialAddTicker.trim().toUpperCase();
+    const assetExists =
+      pricesData.assets.some(
+        (a) => a.investable && a.ticker.toUpperCase() === normalizedTicker
+      ) && Boolean(pricesData.series[normalizedTicker]);
+
+    if (assetExists) {
+      const current = holdingsRef.current;
+      const alreadyExists = current.some((h) => h.ticker.toUpperCase() === normalizedTicker);
+      if (!alreadyExists) {
+        onChangeHoldings([...current, { ticker: normalizedTicker, weight: 10 }]);
+        setTickerBanner(`${normalizedTicker} ${tx.addedNotice}`);
+      } else {
+        setTickerBanner(`${normalizedTicker} ${tx.alreadyInNotice}`);
+      }
+      setHighlightedTicker(normalizedTicker);
+    }
+    onConsumeAddTicker?.();
+  }, [initialAddTicker, pricesData, onChangeHoldings, onConsumeAddTicker, tx.addedNotice, tx.alreadyInNotice]);
+
+  useEffect(() => {
+    if (!tickerBanner && !highlightedTicker) return;
+    const timer = window.setTimeout(() => {
+      setHighlightedTicker(null);
+      setTickerBanner(null);
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, [tickerBanner, highlightedTicker]);
+
+  useEffect(() => {
+    if (!presetSignal || !pricesData) return;
+    if (lastPresetNonceRef.current === presetSignal.nonce) return;
+    const targetPreset = pricesData.presets.find((p) => p.id === presetSignal.id);
+    if (!targetPreset) {
+      onConsumePresetSignal?.();
+      return;
+    }
+    lastPresetNonceRef.current = presetSignal.nonce;
+    onChangeHoldings(
+      Object.entries(targetPreset.weights).map(([ticker, w]) => ({
+        ticker,
+        weight: Number((w * 100).toFixed(1)),
+      }))
+    );
+    onConsumePresetSignal?.();
+  }, [presetSignal, pricesData, onChangeHoldings, onConsumePresetSignal]);
 
   const rawWeightSum = useMemo(
     () => holdings.reduce((acc, h) => acc + (Number.isFinite(h.weight) ? Math.max(0, h.weight) : 0), 0),
@@ -78,36 +180,48 @@ export default function PortfolioLabTab({
       riskFreeRatePct,
       txCostBps,
       useShrinkage,
+      windowYears,
     });
-  }, [pricesData, holdings, sentimentHistory, rebalanceMode, benchmark, riskFreeRatePct, txCostBps, useShrinkage]);
+  }, [
+    pricesData,
+    holdings,
+    sentimentHistory,
+    rebalanceMode,
+    benchmark,
+    riskFreeRatePct,
+    txCostBps,
+    useShrinkage,
+    windowYears,
+  ]);
 
   const equityOption: EChartsOption = useMemo(() => {
     if (!analysis) return {};
     return {
       backgroundColor: "transparent",
+      color: [palette.accent, palette.benchmark],
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#141418",
-        borderColor: "rgba(255,255,255,0.14)",
-        textStyle: { color: "#EDEDEF", fontSize: 12 },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        textStyle: { color: palette.text, fontSize: 13 },
       },
       legend: {
         top: 0,
-        right: 8,
-        textStyle: { color: "#8B8D98", fontSize: 12 },
+        left: 0,
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
       },
-      grid: { left: 54, right: 16, top: 32, bottom: 28 },
+      grid: { left: 56, right: 28, top: 36, bottom: 28 },
       xAxis: {
         type: "category",
         data: analysis.dates,
-        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11 },
+        axisLine: { lineStyle: { color: palette.axisLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12, hideOverlap: true },
       },
       yAxis: {
         type: "value",
         scale: true,
-        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11 },
+        splitLine: { lineStyle: { color: palette.gridLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12 },
       },
       series: [
         {
@@ -115,46 +229,52 @@ export default function PortfolioLabTab({
           type: "line",
           data: analysis.portfolioEquity,
           showSymbol: false,
-          lineStyle: { width: 2.2, color: "#6B9BF2" },
+          color: palette.accent,
+          itemStyle: { color: palette.accent },
+          lineStyle: { width: 2.2, color: palette.accent },
         },
         {
           name: `${t.benchLegend} (${benchmark})`,
           type: "line",
           data: analysis.benchmarkEquity,
           showSymbol: false,
-          lineStyle: { width: 1.6, type: "dashed", color: "#8B8D98" },
+          color: palette.benchmark,
+          itemStyle: { color: palette.benchmark },
+          lineStyle: { width: 1.6, type: "dashed", color: palette.benchmark },
         },
       ],
     };
-  }, [analysis, benchmark, t.portLegend, t.benchLegend]);
+  }, [analysis, benchmark, palette, t.portLegend, t.benchLegend]);
 
   const drawdownOption: EChartsOption = useMemo(() => {
     if (!analysis) return {};
+    const ddAreaFill = theme === "light" ? "rgba(185, 28, 28, 0.14)" : "rgba(248, 113, 113, 0.18)";
     return {
       backgroundColor: "transparent",
+      color: [palette.negative, palette.benchmark],
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#141418",
-        borderColor: "rgba(255,255,255,0.14)",
-        textStyle: { color: "#EDEDEF", fontSize: 12 },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        textStyle: { color: palette.text, fontSize: 13 },
       },
       legend: {
         top: 0,
-        right: 8,
-        textStyle: { color: "#8B8D98", fontSize: 12 },
+        left: 0,
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
       },
-      grid: { left: 54, right: 16, top: 32, bottom: 28 },
+      grid: { left: 56, right: 28, top: 36, bottom: 28 },
       xAxis: {
         type: "category",
         data: analysis.dates,
-        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11 },
+        axisLine: { lineStyle: { color: palette.axisLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12, hideOverlap: true },
       },
       yAxis: {
         type: "value",
         max: 0,
-        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11, formatter: "{value}%" },
+        splitLine: { lineStyle: { color: palette.gridLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12, formatter: "{value}%" },
       },
       series: [
         {
@@ -162,48 +282,53 @@ export default function PortfolioLabTab({
           type: "line",
           data: analysis.portfolioDrawdownPct,
           showSymbol: false,
-          lineStyle: { width: 1.8, color: "#F87171" },
-          areaStyle: { color: "rgba(248, 113, 113, 0.18)" },
+          color: palette.negative,
+          itemStyle: { color: palette.negative },
+          lineStyle: { width: 1.8, color: palette.negative },
+          areaStyle: { color: ddAreaFill },
         },
         {
           name: `${benchmark} DD %`,
           type: "line",
           data: analysis.benchmarkDrawdownPct,
           showSymbol: false,
-          lineStyle: { width: 1.4, type: "dashed", color: "#8B8D98" },
+          color: palette.benchmark,
+          itemStyle: { color: palette.benchmark },
+          lineStyle: { width: 1.4, type: "dashed", color: palette.benchmark },
         },
       ],
     };
-  }, [analysis, benchmark, t.portLegend]);
+  }, [analysis, benchmark, palette, theme, t.portLegend]);
 
   const riskContribOption: EChartsOption = useMemo(() => {
     if (!analysis) return {};
     const tickers = analysis.riskContributions.map((r) => r.ticker);
     return {
       backgroundColor: "transparent",
+      color: [palette.accent, palette.warning],
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "shadow" },
-        backgroundColor: "#141418",
-        borderColor: "rgba(255,255,255,0.14)",
-        textStyle: { color: "#EDEDEF", fontSize: 12 },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        textStyle: { color: palette.text, fontSize: 13 },
       },
       legend: {
         top: 0,
-        right: 8,
-        textStyle: { color: "#8B8D98", fontSize: 12 },
+        left: 0,
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
       },
-      grid: { left: 52, right: 20, top: 34, bottom: 28 },
+      grid: { left: 52, right: 24, top: 36, bottom: 28 },
       xAxis: {
         type: "category",
         data: tickers,
-        axisLabel: { color: "#EDEDEF", fontSize: 12 },
-        axisLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: palette.text, fontSize: 12 },
+        axisLine: { lineStyle: { color: palette.axisLine } },
       },
       yAxis: {
         type: "value",
-        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11, formatter: "{value}%" },
+        splitLine: { lineStyle: { color: palette.gridLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12, formatter: "{value}%" },
       },
       series: [
         {
@@ -211,30 +336,33 @@ export default function PortfolioLabTab({
           type: "bar",
           barMaxWidth: 36,
           barGap: "22%",
-          data: analysis.riskContributions.map((r) => Number(r.weightPct.toFixed(1))),
-          itemStyle: { color: "#6B9BF2", borderRadius: [2, 2, 0, 0] },
+          data: analysis.riskContributions.map((r) => safeZero(r.weightPct, 1)),
+          itemStyle: { color: palette.accent, borderRadius: [2, 2, 0, 0] },
         },
         {
           name: t.rcRisk,
           type: "bar",
           barMaxWidth: 36,
-          data: analysis.riskContributions.map((r) => Number(r.riskContributionPct.toFixed(1))),
-          itemStyle: { color: "#E5A84B", borderRadius: [2, 2, 0, 0] },
+          data: analysis.riskContributions.map((r) => safeZero(r.riskContributionPct, 1)),
+          itemStyle: { color: palette.warning, borderRadius: [2, 2, 0, 0] },
         },
       ],
     };
-  }, [analysis, t.rcCap, t.rcRisk]);
+  }, [analysis, palette, t.rcCap, t.rcRisk]);
 
   const frontierOption: EChartsOption = useMemo(() => {
     if (!analysis?.frontier) return {};
     const f = analysis.frontier;
+    const cloudColor = theme === "light" ? "rgba(29, 78, 216, 0.24)" : "rgba(117, 164, 245, 0.30)";
+    const minVolColor = palette.seriesColors[3] ?? "#A78BFA";
     return {
       backgroundColor: "transparent",
+      color: [palette.accent, palette.warning, palette.positive, minVolColor],
       tooltip: {
         trigger: "item",
-        backgroundColor: "#141418",
-        borderColor: "rgba(255,255,255,0.14)",
-        textStyle: { color: "#EDEDEF", fontSize: 12 },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        textStyle: { color: palette.text, fontSize: 13 },
         formatter: (params: unknown) => {
           const p = params as { seriesName: string; value: [number, number, number] };
           return `<strong>${p.seriesName}</strong><br/>${t.frontierRetAxis}: ${p.value[1]}%<br/>${t.frontierVolAxis}: ${p.value[0]}%<br/>Sharpe: ${p.value[2]}`;
@@ -242,29 +370,30 @@ export default function PortfolioLabTab({
       },
       legend: {
         top: 0,
-        right: 8,
-        textStyle: { color: "#8B8D98", fontSize: 12 },
+        left: 0,
+        textStyle: { color: palette.textSecondary, fontSize: 12 },
       },
-      grid: { left: 60, right: 20, top: 42, bottom: 52 },
+      grid: { left: 60, right: 26, top: 44, bottom: 52 },
       xAxis: {
         type: "value",
         name: t.frontierVolAxis,
         nameLocation: "middle",
         nameGap: 30,
-        nameTextStyle: { color: "#8B8D98", fontSize: 12 },
+        nameTextStyle: { color: palette.textSecondary, fontSize: 12 },
         scale: true,
-        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11, formatter: "{value}%" },
+        axisLine: { lineStyle: { color: palette.axisLine } },
+        splitLine: { lineStyle: { color: palette.gridLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12, hideOverlap: true, formatter: "{value}%" },
       },
       yAxis: {
         type: "value",
         name: t.frontierRetAxis,
         nameLocation: "middle",
         nameGap: 42,
-        nameTextStyle: { color: "#8B8D98", fontSize: 12 },
+        nameTextStyle: { color: palette.textSecondary, fontSize: 12 },
         scale: true,
-        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
-        axisLabel: { color: "#8B8D98", fontSize: 11, formatter: "{value}%" },
+        splitLine: { lineStyle: { color: palette.gridLine } },
+        axisLabel: { color: palette.textMuted, fontSize: 12, formatter: "{value}%" },
       },
       series: [
         {
@@ -272,36 +401,46 @@ export default function PortfolioLabTab({
           type: "scatter",
           symbolSize: 3.5,
           data: f.cloud.map((pt) => [pt.volPct, pt.retPct, pt.sharpe]),
-          itemStyle: { color: "rgba(107, 155, 242, 0.3)" },
+          itemStyle: { color: cloudColor },
         },
         {
           name: t.frontierCurrent,
           type: "scatter",
           symbolSize: 12,
           data: [[f.currentPoint.volPct, f.currentPoint.retPct, f.currentPoint.sharpe]],
-          itemStyle: { color: "#E5A84B", borderColor: "#09090B", borderWidth: 2 },
+          itemStyle: { color: palette.warning, borderColor: palette.bg, borderWidth: 2 },
         },
         {
           name: t.frontierMaxSharpe,
           type: "scatter",
           symbolSize: 12,
           data: [[f.maxSharpePoint.volPct, f.maxSharpePoint.retPct, f.maxSharpePoint.sharpe]],
-          itemStyle: { color: "#34D399", borderColor: "#09090B", borderWidth: 2 },
+          itemStyle: { color: palette.positive, borderColor: palette.bg, borderWidth: 2 },
         },
         {
           name: t.frontierMinVol,
           type: "scatter",
           symbolSize: 12,
           data: [[f.minVolPoint.volPct, f.minVolPoint.retPct, f.minVolPoint.sharpe]],
-          itemStyle: { color: "#A78BFA", borderColor: "#09090B", borderWidth: 2 },
+          itemStyle: { color: minVolColor, borderColor: palette.bg, borderWidth: 2 },
         },
       ],
     };
-  }, [analysis, t]);
+  }, [analysis, palette, theme, t]);
 
   const handleShareUrl = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      const url = new URL(window.location.href);
+      const encoded = holdings
+        .filter((h) => h.weight > 0)
+        .map((h) => `${h.ticker}:${Number(h.weight.toFixed(1))}`)
+        .join(",");
+      if (encoded) {
+        url.searchParams.set("assets", encoded);
+      } else {
+        url.searchParams.delete("assets");
+      }
+      await navigator.clipboard.writeText(url.toString());
       setCopiedShare(true);
       window.setTimeout(() => setCopiedShare(false), 1800);
     } catch {
@@ -333,9 +472,21 @@ export default function PortfolioLabTab({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadCsv = () => {
+    if (!analysis) return;
+    const csv = buildBacktestCsv(analysis);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "beta-atlas-backtest.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (pricesError) {
     return (
-      <div className="rounded-lg border border-[#F87171]/40 bg-[#101013] p-6 text-sm text-[#FCA5A5]">
+      <div className="rounded-lg border border-[var(--negative)]/40 bg-[var(--bg-surface)] p-6 text-sm text-[var(--negative)]">
         {t.loadFail}
         {pricesError}
       </div>
@@ -344,7 +495,7 @@ export default function PortfolioLabTab({
 
   if (!pricesData) {
     return (
-      <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-10 text-center text-sm text-[#8B8D98]">
+      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-secondary)]">
         {t.loadingMatrix}
       </div>
     );
@@ -368,126 +519,208 @@ export default function PortfolioLabTab({
   return (
     <div className="space-y-6">
       {/* Builder & Controls */}
-      <section className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+      <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
           <div>
-            <h2 className="text-base font-semibold text-[#EDEDEF]">{t.builderTitle}</h2>
-            <p className="text-[13px] text-[#8B8D98]">
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">{t.builderTitle}</h2>
+            <p className="text-[13px] text-[var(--text-secondary)]">
               {t.builderSub}{" "}
-              {analysis ? `${analysis.commonStartDate} – ${analysis.endDate}` : t.selectValid}
+              {analysis ? (
+                <span className="tabular-nums font-medium text-[var(--text-primary)]">
+                  {tx.actualWindowLabel}: {analysis.actualWindowLabel} ({analysis.commonStartDate} –{" "}
+                  {analysis.endDate} · {analysis.tradingDays} {tx.tradingDaysUnit})
+                </span>
+              ) : (
+                t.selectValid
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleShareUrl}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF] hover:border-white/[0.26]"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]"
             >
-              {copiedShare ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Share2 className="h-3.5 w-3.5" />}
+              {copiedShare ? (
+                <Check className="h-3.5 w-3.5 text-[var(--positive)]" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              )}
               {copiedShare ? t.linkCopied : t.shareUrl}
             </button>
             <button
               type="button"
               onClick={handleCopyReport}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF] hover:border-white/[0.26]"
+              disabled={!analysis}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] disabled:opacity-40"
             >
-              {copiedReport ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedReport ? (
+                <Check className="h-3.5 w-3.5 text-[var(--positive)]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              )}
               {copiedReport ? t.copiedMd : t.copyMd}
             </button>
             <button
               type="button"
               onClick={handleDownloadReport}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#EDEDEF] px-3 py-1.5 text-[13px] font-medium text-[#09090B] transition-colors duration-150 hover:bg-white"
+              disabled={!analysis}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               {t.exportMd}
             </button>
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              disabled={!analysis}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent)] transition-colors duration-150 hover:border-[var(--accent)] disabled:opacity-40"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {tx.exportCsv}
+            </button>
           </div>
         </div>
 
-        {/* Preset Portfolios */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="text-[13px] text-[#8B8D98]">{t.presetsLabel}</span>
-          {pricesData.presets.map((preset) => {
-            const locPreset = PRESET_LABELS[locale][preset.id];
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() =>
-                  onChangeHoldings(
-                    Object.entries(preset.weights).map(([ticker, w]) => ({
-                      ticker,
-                      weight: Number((w * 100).toFixed(1)),
-                    }))
-                  )
-                }
-                title={locPreset?.desc ?? preset.description}
-                className="rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF] transition-colors duration-150 hover:border-white/[0.26]"
-              >
-                {locPreset?.name ?? preset.name}
-              </button>
-            );
-          })}
+        {/* Preset Portfolios + Window Toggle */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13px] text-[var(--text-secondary)]">{t.presetsLabel}</span>
+            {pricesData.presets.map((preset) => {
+              const locPreset = PRESET_LABELS[locale][preset.id];
+              const isActive = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() =>
+                    onChangeHoldings(
+                      Object.entries(preset.weights).map(([ticker, w]) => ({
+                        ticker,
+                        weight: Number((w * 100).toFixed(1)),
+                      }))
+                    )
+                  }
+                  title={locPreset?.desc ?? preset.description}
+                  className={`rounded-md border px-3 py-1.5 text-[13px] transition-colors duration-150 ${
+                    isActive
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  {locPreset?.name ?? preset.name}
+                </button>
+              );
+            })}
+            {!activePresetId && (
+              <span className="rounded-md bg-[var(--bg-subtle)] px-2.5 py-1 text-[13px] text-[var(--text-muted)]">
+                {tx.customAllocation}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[13px] text-[var(--text-secondary)]">{tx.windowLabel}:</span>
+            <div
+              role="group"
+              aria-label={tx.windowLabel}
+              className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
+            >
+              {WINDOW_OPTIONS.map((opt) => {
+                const active = windowYears === opt.value;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setWindowYears(opt.value)}
+                    className={`tabular-nums rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors duration-150 ${
+                      active
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        {/* Holdings Editor + Simulation Parameters */}
-        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-2.5 lg:col-span-7">
-            {holdings.map((h, idx) => (
-              <div
-                key={h.ticker}
-                className="flex flex-wrap items-center gap-3 rounded-lg border border-white/[0.08] bg-[#09090B] px-3 py-2"
-              >
-                <span className="w-16 text-sm font-semibold text-[#EDEDEF]">{h.ticker}</span>
-                <input
-                  aria-label={`${h.ticker} weight slider`}
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={h.weight}
-                  onChange={(e) => {
-                    const next = [...holdings];
-                    next[idx] = { ...h, weight: Number(e.target.value) };
-                    onChangeHoldings(next);
-                  }}
-                  className="h-1.5 flex-1 accent-[#EDEDEF]"
-                />
-                <input
-                  aria-label={`${h.ticker} weight numeric`}
-                  type="number"
-                  min={0}
-                  max={100}
-                  step={0.5}
-                  value={h.weight}
-                  onChange={(e) => {
-                    const next = [...holdings];
-                    next[idx] = { ...h, weight: Math.max(0, Number(e.target.value) || 0) };
-                    onChangeHoldings(next);
-                  }}
-                  className="tabular-nums w-20 rounded border border-white/[0.12] bg-[#101013] px-2 py-1 text-right text-[13px] text-[#EDEDEF]"
-                />
-                <span className="text-[13px] text-[#8B8D98]">%</span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${h.ticker}`}
-                  disabled={holdings.length <= 1}
-                  onClick={() => onChangeHoldings(holdings.filter((_, i) => i !== idx))}
-                  className="text-[#8B8D98] hover:text-[#F87171] disabled:opacity-30"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+        {tickerBanner && (
+          <div className="mt-3 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-[13px] font-medium text-[var(--accent)]">
+            {tickerBanner}
+          </div>
+        )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        {/* Holdings Editor + Simulation Parameters */}
+        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="flex flex-col justify-between gap-4 lg:col-span-7">
+            <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+              {holdings.map((h, idx) => {
+                const isHighlighted = highlightedTicker === h.ticker.toUpperCase();
+                return (
+                  <div
+                    key={h.ticker}
+                    className={`flex flex-wrap items-center gap-3 px-2 py-2.5 transition-colors duration-200 ${
+                      isHighlighted ? "bg-[var(--accent-soft)]" : "bg-transparent"
+                    }`}
+                  >
+                    <span className="w-16 text-sm font-semibold text-[var(--text-primary)]">
+                      {h.ticker}
+                    </span>
+                    <input
+                      aria-label={`${h.ticker} weight slider`}
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={h.weight}
+                      onChange={(e) => {
+                        const next = [...holdings];
+                        next[idx] = { ...h, weight: Number(e.target.value) };
+                        onChangeHoldings(next);
+                      }}
+                      className="atlas-slider flex-1"
+                    />
+                    <input
+                      aria-label={`${h.ticker} weight numeric`}
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={h.weight}
+                      onChange={(e) => {
+                        const next = [...holdings];
+                        next[idx] = { ...h, weight: Math.max(0, Number(e.target.value) || 0) };
+                        onChangeHoldings(next);
+                      }}
+                      className="tabular-nums w-20 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-right text-[13px] text-[var(--text-primary)]"
+                    />
+                    <span className="text-[13px] text-[var(--text-secondary)]">%</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${h.ticker}`}
+                      disabled={holdings.length <= 1}
+                      onClick={() => onChangeHoldings(holdings.filter((_, i) => i !== idx))}
+                      className="text-[var(--text-muted)] transition-colors duration-150 hover:text-[var(--negative)] disabled:opacity-30"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <select
                   aria-label="Add asset to portfolio"
                   value={tickerToAdd}
                   onChange={(e) => setTickerToAdd(e.target.value)}
-                  className="rounded-lg border border-white/[0.12] bg-[#09090B] px-2.5 py-1.5 text-[13px] text-[#EDEDEF]"
+                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[13px] text-[var(--text-primary)]"
                 >
                   {investableAssets.map((a) => (
                     <option key={a.ticker} value={a.ticker}>
@@ -498,7 +731,7 @@ export default function PortfolioLabTab({
                 <button
                   type="button"
                   onClick={addHolding}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-1.5 text-[13px] text-[#EDEDEF] hover:border-white/[0.26]"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--border-strong)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {t.addBtn}
@@ -506,14 +739,21 @@ export default function PortfolioLabTab({
               </div>
 
               <div className="flex items-center gap-2 text-[13px]">
-                <span className={Math.abs(rawWeightSum - 100) > 0.2 ? "text-[#E5A84B]" : "text-[#8B8D98]"}>
-                  {t.rawSum} <span className="tabular-nums font-semibold">{rawWeightSum.toFixed(1)}%</span>
+                <span
+                  className={
+                    Math.abs(rawWeightSum - 100) > 0.2
+                      ? "text-[var(--warning)]"
+                      : "text-[var(--text-secondary)]"
+                  }
+                >
+                  {t.rawSum}{" "}
+                  <span className="tabular-nums font-semibold">{rawWeightSum.toFixed(1)}%</span>
                 </span>
                 {Math.abs(rawWeightSum - 100) > 0.2 && (
                   <button
                     type="button"
                     onClick={normalizeInUi}
-                    className="rounded border border-[#E5A84B]/60 px-2 py-0.5 text-[#E5A84B] hover:bg-[#E5A84B]/10"
+                    className="rounded-md border border-[var(--warning)]/60 px-2.5 py-0.5 text-[13px] text-[var(--warning)] transition-colors duration-150 hover:bg-[var(--warning)]/10"
                   >
                     {t.normBtn}
                   </button>
@@ -522,13 +762,13 @@ export default function PortfolioLabTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-5 lg:grid-cols-1">
-            <label className="block text-[13px] text-[#8B8D98]">
+          <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+            <label className="block text-[13px] text-[var(--text-secondary)]">
               {t.rebalLabel}
               <select
                 value={rebalanceMode}
                 onChange={(e) => setRebalanceMode(e.target.value as RebalanceMode)}
-                className="mt-1 w-full rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-2 text-[13px] text-[#EDEDEF]"
+                className="mt-1 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[13px] text-[var(--text-primary)]"
               >
                 <option value="monthly">{t.rebalMonthly}</option>
                 <option value="quarterly">{t.rebalQtr}</option>
@@ -536,12 +776,12 @@ export default function PortfolioLabTab({
               </select>
             </label>
 
-            <label className="block text-[13px] text-[#8B8D98]">
+            <label className="block text-[13px] text-[var(--text-secondary)]">
               {t.benchLabel}
               <select
                 value={benchmark}
                 onChange={(e) => setBenchmark(e.target.value as BenchmarkKey)}
-                className="mt-1 w-full rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-2 text-[13px] text-[#EDEDEF]"
+                className="mt-1 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[13px] text-[var(--text-primary)]"
               >
                 <option value="SPY">SPY (S&amp;P 500)</option>
                 <option value="QQQ">QQQ (Nasdaq-100)</option>
@@ -549,12 +789,12 @@ export default function PortfolioLabTab({
               </select>
             </label>
 
-            <label className="block text-[13px] text-[#8B8D98]">
+            <label className="block text-[13px] text-[var(--text-secondary)]">
               {t.rfLabel}
               <select
                 value={riskFreeRatePct}
                 onChange={(e) => setRiskFreeRatePct(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-white/[0.12] bg-[#09090B] px-3 py-2 text-[13px] text-[#EDEDEF]"
+                className="mt-1 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[13px] text-[var(--text-primary)]"
               >
                 <option value={0}>{t.rfZero}</option>
                 <option value={2}>2.0%</option>
@@ -562,10 +802,10 @@ export default function PortfolioLabTab({
               </select>
             </label>
 
-            <label className="block text-[13px] text-[#8B8D98]">
+            <label className="block text-[13px] text-[var(--text-secondary)]">
               <span className="flex items-center justify-between">
                 <span>{t.txCostLabel}</span>
-                <span className="tabular-nums text-[#EDEDEF] font-medium">{txCostBps} bps</span>
+                <span className="tabular-nums font-medium text-[var(--text-primary)]">{txCostBps} bps</span>
               </span>
               <input
                 aria-label="One-way transaction cost in basis points"
@@ -575,16 +815,16 @@ export default function PortfolioLabTab({
                 step={1}
                 value={txCostBps}
                 onChange={(e) => setTxCostBps(Number(e.target.value))}
-                className="mt-2 h-1.5 w-full accent-[#EDEDEF]"
+                className="atlas-slider mt-2 w-full"
               />
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.08] bg-[#09090B] px-3 py-2 text-[12px] text-[#EDEDEF]">
+            <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-[13px] text-[var(--text-primary)] sm:col-span-2 lg:col-span-1">
               <input
                 type="checkbox"
                 checked={useShrinkage}
                 onChange={(e) => setUseShrinkage(e.target.checked)}
-                className="accent-[#6B9BF2]"
+                className="atlas-checkbox"
               />
               <span>{t.shrinkLabel}</span>
             </label>
@@ -594,336 +834,127 @@ export default function PortfolioLabTab({
 
       {analysis && (
         <>
-          {/* Core KPI Strip */}
-          <section className="grid grid-cols-2 divide-y divide-white/[0.07] rounded-lg border border-white/[0.08] bg-[#101013] sm:grid-cols-3 sm:divide-x lg:grid-cols-6 lg:divide-y-0">
-            {[
-              {
-                label: t.kpiCagr,
-                val: `${analysis.cagrPct.toFixed(2)}%`,
-                sub: `${benchmark}: ${analysis.benchmarkCagrPct.toFixed(2)}%`,
-                tone: analysis.cagrPct >= 0 ? "text-[#34D399]" : "text-[#F87171]",
-              },
-              {
-                label: t.kpiVol,
-                val: `${analysis.annVolPct.toFixed(2)}%`,
-                sub: `${t.kpiExcess}: ${analysis.excessReturnAnnPct > 0 ? "+" : ""}${analysis.excessReturnAnnPct.toFixed(2)}%`,
-                tone: "text-[#EDEDEF]",
-              },
-              {
-                label: t.kpiSharpe,
-                val: `${analysis.sharpe.toFixed(2)} / ${analysis.sortino.toFixed(2)}`,
-                sub: `Calmar: ${analysis.calmar.toFixed(2)}`,
-                tone: "text-[#EDEDEF]",
-              },
-              {
-                label: t.kpiMaxDd,
-                val: `${analysis.maxDrawdownPct.toFixed(2)}%`,
-                sub: `${t.kpiUnderwater}: ${analysis.maxUnderwaterDays}${t.kpiDays}`,
-                tone: "text-[#F87171]",
-              },
-              {
-                label: t.kpiVar95,
-                val: `${analysis.var95Pct.toFixed(2)}% / ${analysis.cvar95Pct.toFixed(2)}%`,
-                sub: `${t.kpiParamVar}: ${analysis.paramVar95Pct.toFixed(2)}%`,
-                tone: "text-[#E5A84B]",
-              },
-              {
-                label: t.kpiVar99,
-                val: `${analysis.var99Pct.toFixed(2)}% / ${analysis.cvar99Pct.toFixed(2)}%`,
-                sub: `${t.kpiInfo}: ${analysis.informationRatio.toFixed(2)}`,
-                tone: "text-[#E5A84B]",
-              },
-            ].map((kpi) => (
-              <div key={kpi.label} className="p-4">
-                <div className="text-[13px] text-[#8B8D98]">{kpi.label}</div>
-                <div className={`tabular-nums mt-1 text-lg font-semibold ${kpi.tone}`}>{kpi.val}</div>
-                <div className="tabular-nums mt-0.5 text-[13px] text-[#8B8D98]">{kpi.sub}</div>
-              </div>
-            ))}
-          </section>
-
-          {/* Institutional Attribution & Friction Strip */}
-          <section className="grid grid-cols-2 divide-y divide-white/[0.07] rounded-lg border border-white/[0.08] bg-[#101013] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            {[
-              {
-                label: t.kpiBeta,
-                val: `${analysis.beta.toFixed(2)} / ${analysis.annAlphaPct > 0 ? "+" : ""}${analysis.annAlphaPct.toFixed(2)}%`,
-                tone: analysis.annAlphaPct >= 0 ? "text-[#34D399]" : "text-[#F87171]",
-              },
-              {
-                label: t.kpiCapture,
-                val: `${analysis.upCapturePct.toFixed(1)}% / ${analysis.downCapturePct.toFixed(1)}%`,
-                tone: "text-[#EDEDEF]",
-              },
-              {
-                label: t.kpiTurnover,
-                val: `${analysis.annualizedTurnoverPct.toFixed(1)}% / -${analysis.totalCostDragPct.toFixed(2)}%`,
-                tone: analysis.totalCostDragPct > 0 ? "text-[#E5A84B]" : "text-[#8B8D98]",
-              },
-              {
-                label: t.kpiCov,
-                val: analysis.useShrinkage
-                  ? `${t.covShrunk} (δ=${analysis.shrinkageIntensity.toFixed(2)})`
-                  : t.covSample,
-                tone: "text-[#6B9BF2]",
-              },
-            ].map((item) => (
-              <div key={item.label} className="px-4 py-3">
-                <div className="text-[12px] text-[#8B8D98]">{item.label}</div>
-                <div className={`tabular-nums mt-0.5 text-sm font-semibold ${item.tone}`}>{item.val}</div>
-              </div>
-            ))}
-          </section>
+          <PortfolioKpiGrid analysis={analysis} benchmark={benchmark} locale={locale} />
 
           {/* Cumulative Equity + Drawdown */}
           <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
-              <h3 className="mb-2 text-base font-semibold text-[#EDEDEF]">{t.equityTitle}</h3>
-              <EChartBox option={equityOption} height={300} />
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <h3 className="mb-2 text-base font-semibold text-[var(--text-primary)]">{t.equityTitle}</h3>
+              <EChartBox
+                option={equityOption}
+                height={300}
+                theme={theme}
+                exportName="beta-atlas-equity-curve"
+                exportLabel={tx.exportPngLabel}
+              />
             </div>
-            <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
-              <h3 className="mb-2 text-base font-semibold text-[#EDEDEF]">{t.ddTitle}</h3>
-              <EChartBox option={drawdownOption} height={300} />
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <h3 className="mb-2 text-base font-semibold text-[var(--text-primary)]">{t.ddTitle}</h3>
+              <EChartBox
+                option={drawdownOption}
+                height={300}
+                theme={theme}
+                exportName="beta-atlas-drawdown"
+                exportLabel={tx.exportPngLabel}
+              />
             </div>
           </section>
 
+          <PortfolioChartsExtra analysis={analysis} locale={locale} theme={theme} />
+
           {/* Risk Contribution + Stress Tests */}
           <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-5">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-5">
               <div className="mb-2">
-                <h3 className="text-base font-semibold text-[#EDEDEF]">{t.rcTitle}</h3>
-                <p className="text-[13px] text-[#8B8D98]">{t.rcSub}</p>
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">{t.rcTitle}</h3>
+                <p className="text-[13px] text-[var(--text-secondary)]">{t.rcSub}</p>
               </div>
-              <EChartBox option={riskContribOption} height={290} />
+              <EChartBox
+                option={riskContribOption}
+                height={290}
+                theme={theme}
+                exportName="beta-atlas-risk-contribution"
+                exportLabel={tx.exportPngLabel}
+              />
             </div>
 
-            <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-7">
-              <div className="mb-3">
-                <h3 className="text-base font-semibold text-[#EDEDEF]">{t.stressTitle}</h3>
-                <p className="text-[13px] text-[#8B8D98]">{t.stressSub}</p>
-              </div>
-              <div className="divide-y divide-white/[0.07]">
-                {analysis.stressTests.map((st) => (
-                  <div key={st.id} className="py-3 first:pt-0 last:pb-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-semibold text-[#EDEDEF]">
-                          {STRESS_SCENARIO_LABELS[locale][st.id] ?? st.name}
-                        </div>
-                        <div className="text-[13px] text-[#8B8D98]">
-                          {st.period} · {t.weightCovered}{" "}
-                          <span className="tabular-nums text-[#EDEDEF]">{st.coveredWeightPct.toFixed(1)}%</span>
-                        </div>
-                      </div>
-                      {st.applicable ? (
-                        <div className="flex items-center gap-5 text-right">
-                          <div>
-                            <div className="text-[13px] text-[#8B8D98]">{t.portRet}</div>
-                            <div
-                              className={`tabular-nums text-sm font-semibold ${
-                                (st.portfolioReturnPct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
-                              }`}
-                            >
-                              {st.portfolioReturnPct !== null ? `${st.portfolioReturnPct.toFixed(2)}%` : "—"}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[13px] text-[#8B8D98]">{benchmark}</div>
-                            <div
-                              className={`tabular-nums text-sm font-semibold ${
-                                (st.benchmarkReturnPct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
-                              }`}
-                            >
-                              {st.benchmarkReturnPct !== null ? `${st.benchmarkReturnPct.toFixed(2)}%` : "—"}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[13px] text-[#8B8D98]">{t.maxDdShort}</div>
-                            <div className="tabular-nums text-sm font-semibold text-[#F87171]">
-                              {st.maxDrawdownPct !== null ? `${st.maxDrawdownPct.toFixed(2)}%` : "—"}
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-[13px] text-[#E5A84B]">{t.notApplicable}</span>
-                      )}
-                    </div>
-                    {st.excludedTickers.length > 0 && (
-                      <div className="mt-1.5 text-[13px] text-[#E5A84B]">
-                        {t.excludedPrefix}{" "}
-                        {st.excludedTickers
-                          .map((e) => `${e.ticker} (${e.firstDate ?? "N/A"})`)
-                          .join(", ")}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            <StressTestsCard analysis={analysis} benchmark={benchmark} locale={locale} />
           </section>
 
           {/* CNN Regime Attribution + Rolling Win Rates + Efficient Frontier */}
           <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="space-y-6 lg:col-span-6">
-              <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
-                <div className="mb-3">
-                  <h3 className="text-base font-semibold text-[#EDEDEF]">{t.regimePortTitle}</h3>
-                  <p className="text-[13px] text-[#8B8D98]">
-                    {t.regimePortSubPrefix} {analysis.regimeAttribution.sampleDays} {t.regimePortSubSuffix}
-                  </p>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-[13px]">
-                    <thead>
-                      <tr className="border-b border-white/[0.08] text-[#8B8D98]">
-                        <th className="py-2 font-medium">{t.colBucket}</th>
-                        <th className="px-2 py-2 font-medium">{t.colDays}</th>
-                        <th className="px-2 py-2 font-medium">{t.colAnnRet}</th>
-                        <th className="px-2 py-2 font-medium">{t.colAnnVol}</th>
-                        <th className="pl-2 py-2 font-medium">{t.colWinRate}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.07]">
-                      {analysis.regimeAttribution.rows.map((r) => (
-                        <tr key={r.bucket}>
-                          <td className="py-2 text-[#EDEDEF]">{translateRating(r.bucket, locale)}</td>
-                          <td className="tabular-nums px-2 py-2 text-[#8B8D98]">{r.days}</td>
-                          <td
-                            className={`tabular-nums px-2 py-2 font-medium ${
-                              (r.annReturnPct ?? 0) >= 0 ? "text-[#34D399]" : "text-[#F87171]"
-                            }`}
-                          >
-                            {r.annReturnPct !== null ? `${r.annReturnPct.toFixed(2)}%` : "—"}
-                          </td>
-                          <td className="tabular-nums px-2 py-2 text-[#EDEDEF]">
-                            {r.annVolPct !== null ? `${r.annVolPct.toFixed(2)}%` : "—"}
-                          </td>
-                          <td className="tabular-nums pl-2 py-2 text-[#EDEDEF]">
-                            {r.winRatePct !== null ? `${r.winRatePct.toFixed(1)}%` : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+            <RegimeAndRollingColumn analysis={analysis} locale={locale} />
 
-              <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
-                <h3 className="mb-3 text-base font-semibold text-[#EDEDEF]">{t.rollingTitle}</h3>
-                <div className="divide-y divide-white/[0.07]">
-                  {analysis.rollingStats.map((rs, i) => (
-                    <div key={rs.horizonLabel} className="grid grid-cols-4 gap-2 py-3 first:pt-0 last:pb-0 text-[13px]">
-                      <div>
-                        <div className="font-semibold text-[#EDEDEF]">
-                          {i === 0 ? t.rolling1Y : t.rolling3Y}
-                        </div>
-                        <div className="tabular-nums text-[#8B8D98]">
-                          {rs.windowsCount} {t.windowsSuffix}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[#8B8D98]">{t.colWinRate}</div>
-                        <div className="tabular-nums font-semibold text-[#34D399]">
-                          {rs.winRatePct !== null ? `${rs.winRatePct.toFixed(1)}%` : "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[#8B8D98]">{t.medianLabel}</div>
-                        <div className="tabular-nums font-semibold text-[#EDEDEF]">
-                          {rs.medianReturnPct !== null ? `${rs.medianReturnPct.toFixed(2)}%` : "—"}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[#8B8D98]">{t.worstBestLabel}</div>
-                        <div className="tabular-nums font-medium text-[#EDEDEF]">
-                          {rs.worstReturnPct !== null && rs.bestReturnPct !== null
-                            ? `${rs.worstReturnPct.toFixed(2)}% / ${rs.bestReturnPct.toFixed(2)}%`
-                            : "—"}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-white/[0.08] bg-[#101013] p-5 lg:col-span-6">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-6">
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-semibold text-[#EDEDEF]">{t.frontierTitle}</h3>
-                  <p className="text-[13px] text-[#8B8D98]">
-                    {t.frontierSubPrefix} ({analysis.commonStartDate} – {analysis.endDate})
+                  <h3 className="text-base font-semibold text-[var(--text-primary)]">{t.frontierTitle}</h3>
+                  <p className="text-[13px] text-[var(--text-secondary)]">
+                    {t.frontierSubPrefix}{" "}
+                    <span className="tabular-nums">
+                      ({analysis.commonStartDate} – {analysis.endDate})
+                    </span>
                   </p>
                 </div>
                 {analysis.frontier && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const f = analysis.frontier!;
-                      onChangeHoldings(
-                        f.tickers.map((ticker, i) => ({
-                          ticker,
-                          weight: Number((f.maxSharpePoint.weights[i] * 100).toFixed(1)),
-                        }))
-                      );
-                    }}
-                    className="rounded-md border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-[13px] font-medium text-[#EDEDEF] transition-colors duration-150 hover:bg-white/[0.08]"
-                  >
-                    {t.applyMaxSharpe} ({analysis.frontier.maxSharpePoint.sharpe})
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const f = analysis.frontier!;
+                        onChangeHoldings(
+                          f.tickers.map((ticker, i) => ({
+                            ticker,
+                            weight: Number((f.maxSharpePoint.weights[i] * 100).toFixed(1)),
+                          }))
+                        );
+                      }}
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--positive)] hover:text-[var(--positive)]"
+                    >
+                      {t.applyMaxSharpe}{" "}
+                      <span className="tabular-nums">
+                        ({safeZero(analysis.frontier.maxSharpePoint.sharpe, 2).toFixed(2)})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const f = analysis.frontier!;
+                        onChangeHoldings(
+                          f.tickers.map((ticker, i) => ({
+                            ticker,
+                            weight: Number((f.minVolPoint.weights[i] * 100).toFixed(1)),
+                          }))
+                        );
+                      }}
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      {tx.applyMinVol}{" "}
+                      <span className="tabular-nums">
+                        ({safeZero(analysis.frontier.minVolPoint.volPct, 1).toFixed(1)}%)
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
 
               {analysis.frontier ? (
-                <EChartBox option={frontierOption} height={380} />
+                <EChartBox
+                  option={frontierOption}
+                  height={380}
+                  theme={theme}
+                  exportName="beta-atlas-efficient-frontier"
+                  exportLabel={tx.exportPngLabel}
+                />
               ) : (
-                <div className="flex h-[320px] items-center justify-center text-[13px] text-[#8B8D98]">
+                <div className="flex h-[320px] items-center justify-center text-[13px] text-[var(--text-secondary)]">
                   {t.frontierNeedRange}
                 </div>
               )}
             </div>
           </section>
 
-          {/* Monthly Returns Heatmap Table */}
-          <section className="rounded-lg border border-white/[0.08] bg-[#101013] p-5">
-            <h3 className="mb-3 text-base font-semibold text-[#EDEDEF]">{t.heatmapTitle}</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-center text-[13px]">
-                <thead>
-                  <tr className="border-b border-white/[0.08] text-[#8B8D98]">
-                    <th className="py-2 pr-3 text-left font-medium">{t.colYear}</th>
-                    {monthLabels.map((m) => (
-                      <th key={m} className="px-1.5 py-2 font-medium">
-                        {m}
-                      </th>
-                    ))}
-                    <th className="pl-2 py-2 font-semibold text-[#EDEDEF]">YTD</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.07]">
-                  {analysis.monthlyHeatmap.map((row) => (
-                    <tr key={row.year}>
-                      <td className="tabular-nums py-1.5 pr-3 text-left font-semibold text-[#EDEDEF]">
-                        {row.year}
-                      </td>
-                      {row.months.map((val, idx) => (
-                        <td key={idx} className="p-0.5">
-                          <div className={`tabular-nums rounded px-1.5 py-1 ${cellBg(val)}`}>
-                            {val !== null ? val.toFixed(1) : "—"}
-                          </div>
-                        </td>
-                      ))}
-                      <td className="p-0.5">
-                        <div className={`tabular-nums rounded px-2 py-1 font-semibold ${cellBg(row.ytd)}`}>
-                          {row.ytd !== null ? row.ytd.toFixed(1) : "—"}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <MonthlyHeatmapSection analysis={analysis} locale={locale} theme={theme} />
         </>
       )}
     </div>

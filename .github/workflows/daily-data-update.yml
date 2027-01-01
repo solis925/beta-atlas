@@ -33,11 +33,45 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add frontend/public/data/
-          if git diff --cached --quiet; then
+          HAS_REAL_CHANGE=$(python - <<'PY'
+          import json, subprocess
+
+          def load_head(path):
+              try:
+                  raw = subprocess.check_output(["git", "show", f"HEAD:{path}"], text=True)
+                  return json.loads(raw)
+              except Exception:
+                  return None
+
+          files = [
+              "frontend/public/data/sentiment.json",
+              "frontend/public/data/sectors_rrg.json",
+              "frontend/public/data/scanner_and_corr.json",
+              "frontend/public/data/universe_prices.json",
+          ]
+          for p in files:
+              old = load_head(p)
+              with open(p, "r", encoding="utf-8") as f:
+                  new = json.load(f)
+              if old != new:
+                  print("true")
+                  raise SystemExit(0)
+
+          old_meta = load_head("frontend/public/data/meta.json") or {}
+          with open("frontend/public/data/meta.json", "r", encoding="utf-8") as f:
+              new_meta = json.load(f)
+          for k in ("generated_at_utc", "staleness_days"):
+              old_meta.pop(k, None)
+              new_meta.pop(k, None)
+          print("true" if old_meta != new_meta else "false")
+          PY
+          )
+          if [ "$HAS_REAL_CHANGE" != "true" ]; then
+            git checkout -- frontend/public/data/
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No market data changes (holiday or up-to-date)."
+            echo "No substantive market/sentiment changes (holiday or up-to-date)."
           else
+            git add frontend/public/data/
             DATE_STR=$(python -c "import json; print(json.load(open('frontend/public/data/meta.json'))['latest_trading_day'])")
             CNN_SCORE=$(python -c "import json; print(json.load(open('frontend/public/data/sentiment.json'))['current']['score'])")
             git commit -m "data: update daily snapshots (${DATE_STR}, Fear&Greed=${CNN_SCORE})"

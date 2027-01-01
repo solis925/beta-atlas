@@ -1,17 +1,54 @@
 @import "tailwindcss";
 
-:root {
+:root,
+html.dark {
+  color-scheme: dark;
   --bg-canvas: #09090b;
-  --bg-surface: #101013;
-  --bg-elevated: #1a1a1f;
+  --bg-surface: #101014;
+  --bg-elevated: #18181d;
+  --bg-subtle: #131317;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #ededef;
-  --text-secondary: #8b8d98;
-  --accent: #6b9bf2;
+  --text-secondary: #a1a4b0;
+  --text-muted: #858996;
+  --accent: #75a4f5;
+  --accent-soft: rgba(117, 164, 245, 0.14);
   --positive: #34d399;
   --negative: #f87171;
-  --warning: #e5a84b;
+  --warning: #ebb152;
+  --header-bg: rgba(9, 9, 11, 0.88);
+  --slider-track: rgba(255, 255, 255, 0.16);
+  --slider-thumb: #ededef;
+  --slider-thumb-ring: #09090b;
+  --checkbox-bg: rgba(255, 255, 255, 0.04);
+  --checkbox-border: rgba(255, 255, 255, 0.24);
+  --checkbox-mark: #09090b;
+}
+
+html.light {
+  color-scheme: light;
+  --bg-canvas: #f6f7f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eef0f4;
+  --bg-subtle: #f1f3f6;
+  --border-subtle: rgba(17, 19, 24, 0.1);
+  --border-strong: rgba(17, 19, 24, 0.2);
+  --text-primary: #111318;
+  --text-secondary: #464c59;
+  --text-muted: #5b6270;
+  --accent: #1d4ed8;
+  --accent-soft: rgba(29, 78, 216, 0.08);
+  --positive: #047857;
+  --negative: #b91c1c;
+  --warning: #9a3412;
+  --header-bg: rgba(246, 247, 249, 0.9);
+  --slider-track: rgba(17, 19, 24, 0.16);
+  --slider-thumb: #111318;
+  --slider-thumb-ring: #ffffff;
+  --checkbox-bg: #ffffff;
+  --checkbox-border: rgba(17, 19, 24, 0.28);
+  --checkbox-mark: #ffffff;
 }
 
 html,
@@ -22,49 +59,118 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   line-height: 1.5;
+  overflow-x: clip;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom subtle range slider */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Custom subtle range slider (dark & light aware) */
 input[type="range"].atlas-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 3px;
+  height: 4px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.12);
-  outline: none;
+  background: var(--slider-track);
+  cursor: pointer;
 }
 
 input[type="range"].atlas-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 9999px;
-  background: #ededef;
-  border: 2px solid #09090b;
+  background: var(--slider-thumb);
+  border: 2px solid var(--slider-thumb-ring);
   cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="range"].atlas-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
 }
 
 input[type="range"].atlas-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 9999px;
-  background: #ededef;
-  border: 2px solid #09090b;
+  background: var(--slider-thumb);
+  border: 2px solid var(--slider-thumb-ring);
   cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Custom checkbox matching theme surfaces */
+input[type="checkbox"].atlas-checkbox {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--checkbox-border);
+  background-color: var(--checkbox-bg);
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+input[type="checkbox"].atlas-checkbox::after {
+  content: "";
+  width: 8px;
+  height: 5px;
+  border-left: 1.75px solid var(--checkbox-mark);
+  border-bottom: 1.75px solid var(--checkbox-mark);
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="checkbox"].atlas-checkbox:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+input[type="checkbox"].atlas-checkbox:checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+
+@keyframes atlasViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.atlas-view-enter {
+  animation: atlasViewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  .atlas-view-enter {
+    animation: none;
+  }
+
+  input[type="range"].atlas-slider::-webkit-slider-thumb,
+  input[type="range"].atlas-slider::-moz-range-thumb,
+  input[type="checkbox"].atlas-checkbox,
+  input[type="checkbox"].atlas-checkbox::after {
+    transition-property: none;
+  }
+
+  html {
+    scroll-behavior: auto;
   }
 }

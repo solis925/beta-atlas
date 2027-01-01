@@ -10,6 +10,48 @@ export interface PortfolioHolding {
 export type RebalanceMode = "monthly" | "quarterly" | "buy_and_hold";
 export type BenchmarkKey = "SPY" | "QQQ" | "CLASSIC_60_40";
 
+export interface PortfolioRunOptions {
+  rebalanceMode?: RebalanceMode;
+  benchmark?: BenchmarkKey;
+  riskFreeRatePct?: number;
+  txCostBps?: number;
+  useShrinkage?: boolean;
+  windowYears?: number | null;
+}
+
+export interface RollingRiskPoint {
+  date: string;
+  rollingVolPct: number | null;
+  rollingBeta: number | null;
+  rollingSharpe: number | null;
+}
+
+export interface ReturnDistributionBin {
+  binStartPct: number;
+  binEndPct: number;
+  binCenterPct: number;
+  count: number;
+  freqPct: number;
+  normalFreqPct: number;
+}
+
+export interface ReturnDistribution {
+  bins: ReturnDistributionBin[];
+  meanDailyPct: number;
+  stdDailyPct: number;
+  skewness: number;
+  excessKurtosis: number;
+  var95Pct: number;
+  var99Pct: number;
+  cvar95Pct: number;
+  cvar99Pct: number;
+}
+
+export interface PortfolioCorrelationMatrix {
+  tickers: string[];
+  matrix: number[][];
+}
+
 export interface RiskContributionItem {
   ticker: string;
   weightPct: number;
@@ -95,6 +137,9 @@ export interface PortfolioAnalysisResult {
     rows: PortfolioRegimeRow[];
   };
   rollingStats: RollingWindowStat[];
+  rollingMetrics: RollingRiskPoint[];
+  returnDistribution: ReturnDistribution;
+  portfolioCorrelation: PortfolioCorrelationMatrix;
   frontier: {
     tickers: string[];
     cloud: FrontierPoint[];
@@ -103,8 +148,11 @@ export interface PortfolioAnalysisResult {
     minVolPoint: FrontierPoint;
   } | null;
   commonStartDate: string;
+  fullCommonStartDate: string;
   endDate: string;
   tradingDays: number;
+  requestedWindowYears: number | null;
+  actualWindowLabel: string;
 }
 
 const STRESS_WINDOWS = [
@@ -132,6 +180,15 @@ const STRESS_WINDOWS = [
 ];
 
 const REGIME_ORDER = ["extreme fear", "fear", "neutral", "greed", "extreme greed"];
+
+/**
+ * 消除 JavaScript `-0.0` 負零顯示瑕疵，並可選擇四捨五入至指定小數位數。
+ */
+export function safeZero(val: number, decimals?: number): number {
+  if (!Number.isFinite(val)) return 0;
+  const rounded = decimals === undefined ? val : Number(val.toFixed(decimals));
+  return rounded === 0 ? 0 : rounded;
+}
 
 export function normalizeHoldings(holdings: PortfolioHolding[]): { ticker: string; weight: number }[] {
   const merged = new Map<string, number>();
@@ -403,10 +460,10 @@ export function computeBenchmarkAttribution(
   const upCapture = upDays > 0 && Math.abs(sumUpB) > 1e-12 ? (sumUpP / sumUpB) * 100 : 0;
   const downCapture = downDays > 0 && Math.abs(sumDownB) > 1e-12 ? (sumDownP / sumDownB) * 100 : 0;
   return {
-    beta: Number(beta.toFixed(2)),
-    annAlphaPct: Number((annAlpha * 100).toFixed(2)),
-    upCapturePct: Number(upCapture.toFixed(1)),
-    downCapturePct: Number(downCapture.toFixed(1)),
+    beta: safeZero(beta, 2),
+    annAlphaPct: safeZero(annAlpha * 100, 2),
+    upCapturePct: safeZero(upCapture, 1),
+    downCapturePct: safeZero(downCapture, 1),
   };
 }
 
@@ -493,10 +550,10 @@ function computeEfficientFrontier(
     const vol = Math.sqrt(Math.max(0, variance));
     const sharpe = vol > 1e-8 ? (ret - riskFreeRate) / vol : 0;
     return {
-      volPct: Number((vol * 100).toFixed(2)),
-      retPct: Number((ret * 100).toFixed(2)),
-      sharpe: Number(sharpe.toFixed(3)),
-      weights: w.map((x) => Number(x.toFixed(4))),
+      volPct: safeZero(vol * 100, 2),
+      retPct: safeZero(ret * 100, 2),
+      sharpe: safeZero(sharpe, 3),
+      weights: w.map((x) => safeZero(x, 4)),
     };
   };
 
@@ -587,16 +644,213 @@ function buildMonthlyHeatmap(dates: string[], dailyReturns: number[]) {
     for (let m = 0; m < 12; m++) {
       const factor = mMap.get(m);
       if (factor !== undefined) {
-        months[m] = Number(((factor - 1) * 100).toFixed(2));
+        months[m] = safeZero((factor - 1) * 100, 2);
         ytdCompound *= factor;
       }
     }
     return {
       year,
       months,
-      ytd: Number(((ytdCompound - 1) * 100).toFixed(2)),
+      ytd: safeZero((ytdCompound - 1) * 100, 2),
     };
   });
+}
+
+/**
+ * 以回測區間日報酬計算組合持有資產的真實 Pearson 相關係數矩陣。
+ * 對角線嚴格為 1，矩陣對稱且所有元素夾在 [-1, 1]。
+ */
+export function computeCorrelationMatrix(
+  assetDailyReturns: number[][],
+  tickers: string[]
+): PortfolioCorrelationMatrix {
+  const k = tickers.length;
+  if (k === 0) return { tickers: [], matrix: [] };
+  const matrix: number[][] = Array.from({ length: k }, (_, i) =>
+    Array.from({ length: k }, (_, j) => (i === j ? 1 : 0))
+  );
+  const n = assetDailyReturns[0]?.length ?? 0;
+  if (n < 2) return { tickers: [...tickers], matrix };
+
+  const { cov } = computeCovarianceMatrix(assetDailyReturns, false);
+  const stds = Array.from({ length: k }, (_, i) => Math.sqrt(Math.max(0, cov[i][i])));
+  for (let i = 0; i < k; i++) {
+    matrix[i][i] = 1;
+    for (let j = i + 1; j < k; j++) {
+      let r = 0;
+      if (stds[i] > 1e-12 && stds[j] > 1e-12) {
+        const raw = cov[i][j] / (stds[i] * stds[j]);
+        const clamped = Math.max(-1, Math.min(1, raw));
+        r = safeZero(clamped, 4);
+      }
+      matrix[i][j] = r;
+      matrix[j][i] = r;
+    }
+  }
+  return { tickers: [...tickers], matrix };
+}
+
+function normalCdf(x: number): number {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * ax);
+  const y =
+    1 -
+    (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t +
+      0.254829592) *
+      t) *
+      Math.exp(-ax * ax);
+  return 0.5 * (1 + sign * y);
+}
+
+/**
+ * 計算日報酬等寬分箱直方圖、常態參考曲線與無偏樣本偏態/超額峰態。
+ */
+export function computeReturnDistribution(
+  dailyReturns: number[],
+  var95Pct: number,
+  var99Pct: number,
+  cvar95Pct: number,
+  cvar99Pct: number,
+  numBins: number = 28
+): ReturnDistribution {
+  const n = dailyReturns.length;
+  if (n === 0) {
+    return {
+      bins: [],
+      meanDailyPct: 0,
+      stdDailyPct: 0,
+      skewness: 0,
+      excessKurtosis: 0,
+      var95Pct: safeZero(var95Pct, 2),
+      var99Pct: safeZero(var99Pct, 2),
+      cvar95Pct: safeZero(cvar95Pct, 2),
+      cvar99Pct: safeZero(cvar99Pct, 2),
+    };
+  }
+  const kBins = Math.max(1, Math.round(numBins));
+  const retsPct = dailyReturns.map((r) => r * 100);
+  const mPct = mean(retsPct);
+  const sPct = stdSample(retsPct);
+  let minR = retsPct[0];
+  let maxR = retsPct[0];
+  for (let i = 1; i < n; i++) {
+    if (retsPct[i] < minR) minR = retsPct[i];
+    if (retsPct[i] > maxR) maxR = retsPct[i];
+  }
+  if (maxR === minR) {
+    minR -= 0.5;
+    maxR += 0.5;
+  }
+  const binWidth = (maxR - minR) / kBins;
+  const counts = new Array<number>(kBins).fill(0);
+  for (let i = 0; i < n; i++) {
+    const idx = Math.min(kBins - 1, Math.max(0, Math.floor((retsPct[i] - minR) / binWidth)));
+    counts[idx] += 1;
+  }
+
+  const bins: ReturnDistributionBin[] = counts.map((count, i) => {
+    const start = minR + i * binWidth;
+    const end = i === kBins - 1 ? maxR : start + binWidth;
+    const center = (start + end) / 2;
+    const normalFreqPct =
+      sPct > 1e-8
+        ? (normalCdf((end - mPct) / sPct) - normalCdf((start - mPct) / sPct)) * 100
+        : 0;
+    return {
+      binStartPct: safeZero(start, 3),
+      binEndPct: safeZero(end, 3),
+      binCenterPct: safeZero(center, 3),
+      count,
+      freqPct: safeZero((count / n) * 100, 3),
+      normalFreqPct: safeZero(Math.max(0, normalFreqPct), 3),
+    };
+  });
+
+  // 無偏樣本偏態 (G1) 與超額峰態 (G2，常態分佈期望值 = 0)
+  let skewness = 0;
+  let excessKurtosis = 0;
+  if (sPct > 1e-12) {
+    let m3 = 0;
+    let m4 = 0;
+    for (let i = 0; i < n; i++) {
+      const z = (retsPct[i] - mPct) / sPct;
+      const z2 = z * z;
+      m3 += z2 * z;
+      m4 += z2 * z2;
+    }
+    if (n >= 3) {
+      skewness = (n / ((n - 1) * (n - 2))) * m3;
+    }
+    if (n >= 4) {
+      excessKurtosis =
+        ((n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))) * m4 -
+        (3 * (n - 1) * (n - 1)) / ((n - 2) * (n - 3));
+    }
+  }
+
+  return {
+    bins,
+    meanDailyPct: safeZero(mPct, 4),
+    stdDailyPct: safeZero(sPct, 4),
+    skewness: safeZero(skewness, 3),
+    excessKurtosis: safeZero(excessKurtosis, 3),
+    var95Pct: safeZero(var95Pct, 2),
+    var99Pct: safeZero(var99Pct, 2),
+    cvar95Pct: safeZero(cvar95Pct, 2),
+    cvar99Pct: safeZero(cvar99Pct, 2),
+  };
+}
+
+/**
+ * 計算滾動 252 日風險指標逐日完整時間序列（嚴格無前視偏差：t 日僅使用 [t-251..t]）。
+ * 不在引擎層做降採樣，確保 buildBacktestCsv 第 252 日起每一列皆有完整數值；前端繪圖可自行抽樣。
+ */
+export function computeRollingRiskSeries(
+  datesAfterDay0: string[],
+  portReturns: number[],
+  benchReturns: number[],
+  riskFreeRate: number = 0,
+  windowDays: number = 252
+): RollingRiskPoint[] {
+  const n = Math.min(datesAfterDay0.length, portReturns.length, benchReturns.length);
+  if (n < windowDays || windowDays < 2) return [];
+
+  const out: RollingRiskPoint[] = [];
+
+  for (let i = windowDays - 1; i < n; i++) {
+    const pWin = portReturns.slice(i - windowDays + 1, i + 1);
+    const bWin = benchReturns.slice(i - windowDays + 1, i + 1);
+    const pMean = mean(pWin);
+    const bMean = mean(bWin);
+    let covPB = 0;
+    let varB = 0;
+    let varP = 0;
+    let logSum = 0;
+    let validLog = true;
+    for (let j = 0; j < windowDays; j++) {
+      const dp = pWin[j] - pMean;
+      const db = bWin[j] - bMean;
+      covPB += dp * db;
+      varB += db * db;
+      varP += dp * dp;
+      if (1 + pWin[j] > 0) logSum += Math.log(1 + pWin[j]);
+      else validLog = false;
+    }
+    const annVol = Math.sqrt(varP / (windowDays - 1)) * Math.sqrt(252);
+    const rollingVolPct = Number.isFinite(annVol) ? safeZero(annVol * 100, 2) : null;
+    const rollingBeta = varB > 1e-16 ? safeZero(covPB / varB, 3) : null;
+    const annRet = validLog ? Math.exp((logSum * 252) / windowDays) - 1 : null;
+    const rollingSharpe =
+      annRet !== null && annVol > 1e-8 ? safeZero((annRet - riskFreeRate) / annVol, 2) : null;
+    out.push({
+      date: datesAfterDay0[i],
+      rollingVolPct,
+      rollingBeta,
+      rollingSharpe,
+    });
+  }
+  return out;
 }
 
 function computeRollingWindowStat(dailyReturns: number[], windowDays: number, horizonLabel: string): RollingWindowStat {
@@ -627,10 +881,10 @@ function computeRollingWindowStat(dailyReturns: number[], windowDays: number, ho
   return {
     horizonLabel,
     windowsCount: rets.length,
-    winRatePct: Number(((wins / rets.length) * 100).toFixed(1)),
-    medianReturnPct: Number(medianVal.toFixed(2)),
-    worstReturnPct: Number(sorted[0].toFixed(2)),
-    bestReturnPct: Number(sorted[sorted.length - 1].toFixed(2)),
+    winRatePct: safeZero((wins / rets.length) * 100, 1),
+    medianReturnPct: safeZero(medianVal, 2),
+    worstReturnPct: safeZero(sorted[0], 2),
+    bestReturnPct: safeZero(sorted[sorted.length - 1], 2),
   };
 }
 
@@ -638,13 +892,7 @@ export function analyzePortfolio(
   pricesData: UniversePricesPayload,
   holdingsInput: PortfolioHolding[],
   sentimentHistory: SentimentHistoryPoint[],
-  options: {
-    rebalanceMode?: RebalanceMode;
-    benchmark?: BenchmarkKey;
-    riskFreeRatePct?: number;
-    txCostBps?: number;
-    useShrinkage?: boolean;
-  } = {}
+  options: PortfolioRunOptions = {}
 ): PortfolioAnalysisResult | null {
   const normalized = normalizeHoldings(holdingsInput);
   if (normalized.length === 0 || pricesData.dates.length < 30) return null;
@@ -654,23 +902,43 @@ export function analyzePortfolio(
   const rf = (options.riskFreeRatePct ?? 0) / 100;
   const txCostBps = Math.max(0, options.txCostBps ?? 0);
   const useShrinkage = options.useShrinkage ?? false;
+  const requestedWindowYears =
+    options.windowYears != null && Number.isFinite(options.windowYears) && options.windowYears > 0
+      ? options.windowYears
+      : null;
 
   const assetMetaMap = new Map(pricesData.assets.map((a) => [a.ticker, a]));
   const totalDays = pricesData.dates.length;
 
   // Common valid start index across all selected assets and SPY/IEF benchmark
-  let startIdx = 0;
+  let commonStartIdx = 0;
   const checkTickers = new Set([...normalized.map((h) => h.ticker), "SPY", "IEF"]);
   for (const t of checkTickers) {
     const arr = pricesData.series[t];
     if (!arr) return null;
     const firstIdx = arr.findIndex((v) => v !== null && v > 0);
     if (firstIdx < 0) return null;
-    if (firstIdx > startIdx) startIdx = firstIdx;
+    if (firstIdx > commonStartIdx) commonStartIdx = firstIdx;
   }
 
   const endIdx = totalDays - 1;
-  if (endIdx - startIdx < 20) return null;
+  if (endIdx - commonStartIdx < 20) return null;
+  const fullCommonStartDate = pricesData.dates[commonStartIdx];
+
+  // 時間視窗裁切（不影響壓力測試之 Missing History Contract）
+  let startIdx = commonStartIdx;
+  let actualWindowLabel = "MAX";
+  if (requestedWindowYears !== null) {
+    const targetPoints = Math.round(requestedWindowYears * 252) + 1;
+    const availPoints = endIdx - commonStartIdx + 1;
+    if (availPoints > targetPoints) {
+      startIdx = endIdx - targetPoints + 1;
+      actualWindowLabel = `${requestedWindowYears}Y`;
+    } else {
+      const actualYrs = Math.max(0.1, Number(((availPoints - 1) / 252).toFixed(1)));
+      actualWindowLabel = `MAX (${actualYrs}Y)`;
+    }
+  }
 
   const dates = pricesData.dates.slice(startIdx, endIdx + 1);
   const datesAfterDay0 = dates.slice(1);
@@ -784,11 +1052,11 @@ export function analyzePortfolio(
     return {
       ...win,
       applicable: true,
-      coveredWeightPct: Number((coveredSum * 100).toFixed(1)),
+      coveredWeightPct: safeZero(coveredSum * 100, 1),
       excludedTickers: excluded,
-      portfolioReturnPct: Number((subPortCurve.equity[subPortCurve.equity.length - 1] - 100).toFixed(2)),
-      benchmarkReturnPct: Number((subBenchCurve.equity[subBenchCurve.equity.length - 1] - 100).toFixed(2)),
-      maxDrawdownPct: Number(subPortCurve.maxDrawdownPct.toFixed(2)),
+      portfolioReturnPct: safeZero(subPortCurve.equity[subPortCurve.equity.length - 1] - 100, 2),
+      benchmarkReturnPct: safeZero(subBenchCurve.equity[subBenchCurve.equity.length - 1] - 100, 2),
+      maxDrawdownPct: safeZero(subPortCurve.maxDrawdownPct, 2),
     };
   });
 
@@ -815,7 +1083,7 @@ export function analyzePortfolio(
       return {
         bucket,
         days: arr.length,
-        annReturnPct: arr.length === 1 ? Number((arr[0] * 252 * 100).toFixed(2)) : null,
+        annReturnPct: arr.length === 1 ? safeZero(arr[0] * 252 * 100, 2) : null,
         annVolPct: null,
         winRatePct: arr.length === 1 ? (arr[0] > 0 ? 100 : 0) : null,
       };
@@ -823,9 +1091,9 @@ export function analyzePortfolio(
     return {
       bucket,
       days: arr.length,
-      annReturnPct: Number((mean(arr) * 252 * 100).toFixed(2)),
-      annVolPct: Number((stdSample(arr) * Math.sqrt(252) * 100).toFixed(2)),
-      winRatePct: Number(((arr.filter((r) => r > 0).length / arr.length) * 100).toFixed(1)),
+      annReturnPct: safeZero(mean(arr) * 252 * 100, 2),
+      annVolPct: safeZero(stdSample(arr) * Math.sqrt(252) * 100, 2),
+      winRatePct: safeZero((arr.filter((r) => r > 0).length / arr.length) * 100, 1),
     };
   });
 
@@ -835,40 +1103,54 @@ export function analyzePortfolio(
     computeRollingWindowStat(portReturns, 252, "Rolling 1Y (252D)"),
     computeRollingWindowStat(portReturns, 756, "Rolling 3Y (756D)"),
   ];
+  const var95Pct = safeZero(v95.varPct, 2);
+  const cvar95Pct = safeZero(v95.cvarPct, 2);
+  const var99Pct = safeZero(v99.varPct, 2);
+  const cvar99Pct = safeZero(v99.cvarPct, 2);
+  const rollingMetrics = computeRollingRiskSeries(datesAfterDay0, portReturns, benchReturns, rf, 252);
+  const returnDistribution = computeReturnDistribution(
+    portReturns,
+    var95Pct,
+    var99Pct,
+    cvar95Pct,
+    cvar99Pct,
+    28
+  );
+  const portfolioCorrelation = computeCorrelationMatrix(assetDailyReturns, tickers);
 
   return {
     dates,
-    portfolioEquity: portCurve.equity.map((v) => Number(v.toFixed(2))),
-    benchmarkEquity: benchCurve.equity.map((v) => Number(v.toFixed(2))),
-    portfolioDrawdownPct: portCurve.drawdownPct.map((v) => Number(v.toFixed(2))),
-    benchmarkDrawdownPct: benchCurve.drawdownPct.map((v) => Number(v.toFixed(2))),
+    portfolioEquity: portCurve.equity.map((v) => safeZero(v, 2)),
+    benchmarkEquity: benchCurve.equity.map((v) => safeZero(v, 2)),
+    portfolioDrawdownPct: portCurve.drawdownPct.map((v) => safeZero(v, 2)),
+    benchmarkDrawdownPct: benchCurve.drawdownPct.map((v) => safeZero(v, 2)),
     normalizedWeights: normalized,
-    cagrPct: Number((cagr * 100).toFixed(2)),
-    annVolPct: Number((annVol * 100).toFixed(2)),
-    sharpe: Number(sharpe.toFixed(2)),
-    sortino: Number(sortino.toFixed(2)),
-    calmar: Number(calmar.toFixed(2)),
-    maxDrawdownPct: Number(portCurve.maxDrawdownPct.toFixed(2)),
+    cagrPct: safeZero(cagr * 100, 2),
+    annVolPct: safeZero(annVol * 100, 2),
+    sharpe: safeZero(sharpe, 2),
+    sortino: safeZero(sortino, 2),
+    calmar: safeZero(calmar, 2),
+    maxDrawdownPct: safeZero(portCurve.maxDrawdownPct, 2),
     maxUnderwaterDays: portCurve.maxUnderwaterDays,
-    var95Pct: Number(v95.varPct.toFixed(2)),
-    cvar95Pct: Number(v95.cvarPct.toFixed(2)),
-    var99Pct: Number(v99.varPct.toFixed(2)),
-    cvar99Pct: Number(v99.cvarPct.toFixed(2)),
-    paramVar95Pct: Number(paramVar95.toFixed(2)),
-    excessReturnAnnPct: Number((excessAnn * 100).toFixed(2)),
-    trackingErrorPct: Number((trackingError * 100).toFixed(2)),
-    informationRatio: Number(infoRatio.toFixed(2)),
-    beta: attr.beta,
-    annAlphaPct: attr.annAlphaPct,
-    upCapturePct: attr.upCapturePct,
-    downCapturePct: attr.downCapturePct,
-    annualizedTurnoverPct: Number(sim.annualizedTurnoverPct.toFixed(1)),
-    totalCostDragPct: Number(sim.totalCostDragPct.toFixed(2)),
+    var95Pct,
+    cvar95Pct,
+    var99Pct,
+    cvar99Pct,
+    paramVar95Pct: safeZero(paramVar95, 2),
+    excessReturnAnnPct: safeZero(excessAnn * 100, 2),
+    trackingErrorPct: safeZero(trackingError * 100, 2),
+    informationRatio: safeZero(infoRatio, 2),
+    beta: safeZero(attr.beta),
+    annAlphaPct: safeZero(attr.annAlphaPct),
+    upCapturePct: safeZero(attr.upCapturePct),
+    downCapturePct: safeZero(attr.downCapturePct),
+    annualizedTurnoverPct: safeZero(sim.annualizedTurnoverPct, 1),
+    totalCostDragPct: safeZero(sim.totalCostDragPct, 2),
     txCostBps,
     useShrinkage,
-    shrinkageIntensity: Number(shrinkageIntensity.toFixed(3)),
-    benchmarkCagrPct: Number((benchCagr * 100).toFixed(2)),
-    benchmarkMaxDrawdownPct: Number(benchCurve.maxDrawdownPct.toFixed(2)),
+    shrinkageIntensity: safeZero(shrinkageIntensity, 3),
+    benchmarkCagrPct: safeZero(benchCagr * 100, 2),
+    benchmarkMaxDrawdownPct: safeZero(benchCurve.maxDrawdownPct, 2),
     monthlyHeatmap: buildMonthlyHeatmap(dates, portReturns),
     riskContributions,
     stressTests,
@@ -877,10 +1159,16 @@ export function analyzePortfolio(
       rows: regimeRows,
     },
     rollingStats,
+    rollingMetrics,
+    returnDistribution,
+    portfolioCorrelation,
     frontier,
     commonStartDate: dates[0],
+    fullCommonStartDate,
     endDate: dates[dates.length - 1],
     tradingDays: dates.length,
+    requestedWindowYears,
+    actualWindowLabel,
   };
 }
 
@@ -1016,4 +1304,45 @@ export function buildMarkdownReport(
     ``,
     `> Generated client-side by BetaAtlas (Public research & education only, not investment advice).`,
   ].join("\n");
+}
+
+function escapeCsvCell(val: string | number | null | undefined): string {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? String(safeZero(val)) : "";
+  }
+  const safe = /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+/**
+ * 匯出回測淨值、回撤與滾動 252 日風險指標時間序列 CSV（含公式注入安全格式化）。
+ */
+export function buildBacktestCsv(result: PortfolioAnalysisResult): string {
+  const header =
+    "date,portfolio_nav,benchmark_nav,portfolio_dd_pct,benchmark_dd_pct,rolling_vol_pct,rolling_beta,rolling_sharpe";
+  const rollingMap = new Map<string, RollingRiskPoint>();
+  for (const pt of result.rollingMetrics) {
+    rollingMap.set(pt.date, pt);
+  }
+  const lines: string[] = [header];
+  for (let i = 0; i < result.dates.length; i++) {
+    const dt = result.dates[i];
+    const roll = rollingMap.get(dt);
+    const row = [
+      escapeCsvCell(dt),
+      escapeCsvCell(result.portfolioEquity[i]),
+      escapeCsvCell(result.benchmarkEquity[i]),
+      escapeCsvCell(result.portfolioDrawdownPct[i]),
+      escapeCsvCell(result.benchmarkDrawdownPct[i]),
+      escapeCsvCell(roll?.rollingVolPct ?? null),
+      escapeCsvCell(roll?.rollingBeta ?? null),
+      escapeCsvCell(roll?.rollingSharpe ?? null),
+    ];
+    lines.push(row.join(","));
+  }
+  return lines.join("\n");
 }

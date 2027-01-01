@@ -16,20 +16,25 @@ export const metadata: Metadata = {
     "公開股票市場分析與投資組合壓力測試平台：整合 CNN 恐慌貪婪情緒、11 大板塊 RRG 輪動圖與瀏覽器端風險模擬。",
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var k="beta-atlas-theme";var t=localStorage.getItem(k);var r=document.documentElement;if(t==="light"||t==="dark"){r.classList.remove("light","dark");r.classList.add(t);}else{r.classList.add("dark");}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-Hant" className={`dark ${inter.variable}`}>
+    <html lang="zh-Hant" className={`dark ${inter.variable}`} suppressHydrationWarning>
       <body
-        className="min-h-screen bg-[#09090B] text-[#EDEDEF]"
+        className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150"
         style={{
           fontFamily:
             'var(--font-inter), "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Microsoft YaHei", sans-serif',
         }}
       >
+        <Script id="beta-atlas-theme-init" strategy="beforeInteractive">
+          {THEME_INIT_SCRIPT}
+        </Script>
         {children}
         {/* Cloudflare Web Analytics */}
         <Script
