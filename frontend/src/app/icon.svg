@@ -1,11 +1,11 @@
 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
   <style>
     .bg { fill: #101013; stroke: rgba(255, 255, 255, 0.14); }
-    .ring { stroke: #8B8D98; stroke-opacity: 0.42; }
-    .eq { stroke: #8B8D98; stroke-opacity: 0.25; }
+    .ring { stroke: #858996; stroke-opacity: 0.42; }
+    .eq { stroke: #858996; stroke-opacity: 0.25; }
     .stem { stroke: #EDEDEF; }
-    .accent { stroke: #6B9BF2; }
-    .dot { fill: #6B9BF2; }
+    .accent { stroke: #75A4F5; }
+    .dot { fill: #75A4F5; }
     @media (prefers-color-scheme: light) {
       .bg { fill: #101013; stroke: rgba(17, 19, 24, 0.18); }
     }

@@ -1,28 +1,39 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Compass,
+  Database,
   Layers,
+  MessageSquarePlus,
   Moon,
+  RefreshCw,
   Search,
   Sun,
 } from "lucide-react";
 import BrandLogo from "@/components/BrandLogo";
 import CommandPalette, { type CommandTabId } from "@/components/CommandPalette";
+import DataCoveragePopover from "@/components/DataCoveragePopover";
+import FeedbackModal, { type FeedbackCategory } from "@/components/FeedbackModal";
 import PortfolioLabTab from "@/components/PortfolioLabTab";
 import SectorRotationTab from "@/components/SectorRotationTab";
 import SentimentTab from "@/components/SentimentTab";
 import { loadCoreData, loadUniversePrices, type CoreDashboardData } from "@/lib/dataLoader";
 import {
+  A11Y_LABELS,
   DEFAULT_LOCALE,
+  DOCUMENT_TITLE,
   LOCALE_OPTIONS,
   TEXT,
   translateRating,
   type Locale,
 } from "@/lib/i18n";
+import {
+  parsePortfolioStateFromSearch,
+  type ParsedPortfolioUrlState,
+} from "@/lib/portfolioUrl";
 import type { PortfolioHolding } from "@/lib/riskEngine";
 import { THEME_STORAGE_KEY, type ThemeMode } from "@/lib/theme";
 import type { UniversePricesPayload } from "@/lib/types";
@@ -47,72 +58,30 @@ const SHORT_LOCALE_LABEL: Record<Locale, string> = {
   en: "EN",
 };
 
-const SHELL_COPY: Record<
-  Locale,
-  {
-    cmdAria: string;
-    themeToLight: string;
-    themeToDark: string;
-    stalePrefix: string;
-    staleSuffix: string;
-    failedPrefix: string;
-    fallbackBadge: string;
-    footerMethod: string;
-  }
-> = {
-  "zh-TW": {
-    cmdAria: "開啟快速命令面板 (Cmd/Ctrl+K)",
-    themeToLight: "切換為淺色閱讀主題",
-    themeToDark: "切換為暗色終端主題",
-    stalePrefix: "快照已落後 ",
-    staleSuffix: " 日",
-    failedPrefix: "部分標的抓取失敗：",
-    fallbackBadge: "快取降級模式",
-    footerMethod: "方法論：JdK 相對輪動比值、t-1 無前視情緒分組、瀏覽器端歷史模擬與壓力測試。",
-  },
-  "zh-CN": {
-    cmdAria: "打开快速命令面板 (Cmd/Ctrl+K)",
-    themeToLight: "切换为浅色阅读主题",
-    themeToDark: "切换为暗色终端主题",
-    stalePrefix: "快照已落后 ",
-    staleSuffix: " 日",
-    failedPrefix: "部分标的抓取失败：",
-    fallbackBadge: "缓存降级模式",
-    footerMethod: "方法论：JdK 相对轮动比值、t-1 无前视情绪分组、浏览器端历史模拟与压力测试。",
-  },
-  en: {
-    cmdAria: "Open command palette (Cmd/Ctrl+K)",
-    themeToLight: "Switch to Light theme",
-    themeToDark: "Switch to Dark theme",
-    stalePrefix: "Snapshot lag: ",
-    staleSuffix: " days",
-    failedPrefix: "Failed tickers: ",
-    fallbackBadge: "Cached fallback mode",
-    footerMethod: "Methodology: JdK relative rotation, lagged t-1 sentiment regimes, client-side risk simulation.",
-  },
-};
-
-function parseHoldingsFromSearch(search: string): PortfolioHolding[] | null {
-  const params = new URLSearchParams(search);
-  const raw = params.get("assets");
-  if (!raw) return null;
-  const parsed: PortfolioHolding[] = [];
-  for (const part of raw.split(",")) {
-    const [ticker, weightStr] = part.split(":");
-    const w = Number(weightStr);
-    if (ticker && Number.isFinite(w) && w > 0) {
-      parsed.push({ ticker: ticker.trim().toUpperCase(), weight: w });
-    }
-  }
-  return parsed.length > 0 ? parsed : null;
-}
-
 function isValidLocale(val: string | null): val is Locale {
   return val === "zh-TW" || val === "zh-CN" || val === "en";
 }
 
 function isValidTheme(val: string | null): val is ThemeMode {
   return val === "dark" || val === "light";
+}
+
+function runWithViewTransition(update: () => void) {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    update();
+    return;
+  }
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void) => void;
+  };
+  if (reduced || typeof doc.startViewTransition !== "function") {
+    update();
+    return;
+  }
+  doc.startViewTransition(() => {
+    update();
+  });
 }
 
 function scrollTopRespectMotion() {
@@ -125,18 +94,71 @@ export default function HomePage() {
   const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackCat, setFeedbackCat] = useState<FeedbackCategory>("ticker");
+  const [feedbackTitle, setFeedbackTitle] = useState("");
   const [activeTab, setActiveTab] = useState<ActiveTab>("sentiment");
   const [core, setCore] = useState<CoreDashboardData | null>(null);
   const [coreError, setCoreError] = useState<string | null>(null);
   const [pricesData, setPricesData] = useState<UniversePricesPayload | null>(null);
+  const [pricesLoading, setPricesLoading] = useState(false);
   const [pricesError, setPricesError] = useState<string | null>(null);
   const [holdings, setHoldings] = useState<PortfolioHolding[]>(DEFAULT_HOLDINGS);
   const [pendingTicker, setPendingTicker] = useState<string | null>(null);
   const [presetSignal, setPresetSignal] = useState<PresetSignal | null>(null);
+  const [batchTickersSignal, setBatchTickersSignal] = useState<{
+    id: number;
+    tickers: string[];
+  } | null>(null);
+  const [rawInitialSearch, setRawInitialSearch] = useState<string | null>(null);
+  const [initialUrlState, setInitialUrlState] = useState<ParsedPortfolioUrlState | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const urlStateHydratedRef = useRef(false);
+
+  const fetchCore = useCallback((forceReload = false) => {
+    setCoreError(null);
+    loadCoreData({ forceReload })
+      .then(setCore)
+      .catch((err: unknown) =>
+        setCoreError(err instanceof Error ? err.message : TEXT[DEFAULT_LOCALE].nav.loadFailFallback)
+      );
+  }, []);
+
+  const fetchPrices = useCallback(
+    (forceReload = false) => {
+      setPricesError(null);
+      setPricesLoading(true);
+      loadUniversePrices({
+        forceReload,
+        version: core?.meta.generated_at_utc,
+      })
+        .then((payload) => {
+          setPricesData(payload);
+          setPricesLoading(false);
+        })
+        .catch((err: unknown) => {
+          setPricesLoading(false);
+          setPricesError(
+            err instanceof Error ? err.message : TEXT[DEFAULT_LOCALE].nav.priceMatrixFailFallback
+          );
+        });
+    },
+    [core?.meta.generated_at_utc]
+  );
+
+  const handleEnsurePrices = useCallback(() => {
+    if (pricesData || pricesLoading || pricesError) return;
+    fetchPrices(false);
+  }, [pricesData, pricesLoading, pricesError, fetchPrices]);
+
+  const handleRetryPrices = useCallback(() => {
+    fetchPrices(true);
+  }, [fetchPrices]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const search = window.location.search;
+    const params = new URLSearchParams(search);
     const queryLang = params.get("lang");
     const savedLocale = window.localStorage.getItem(LOCALE_STORAGE_KEY);
     if (isValidLocale(queryLang)) {
@@ -152,20 +174,37 @@ export default function HomePage() {
       setTheme("light");
     }
 
-    const urlHoldings = parseHoldingsFromSearch(window.location.search);
-    if (urlHoldings) {
-      setHoldings(urlHoldings);
+    const parsedPreview = parsePortfolioStateFromSearch(search);
+    if (
+      params.has("assets") ||
+      parsedPreview.rebalanceMode ||
+      parsedPreview.benchmark ||
+      parsedPreview.windowYears !== undefined ||
+      parsedPreview.initialCapital !== undefined ||
+      parsedPreview.monthlyDca !== undefined
+    ) {
+      setRawInitialSearch(search);
       setActiveTab("portfolio");
+      if (parsedPreview.holdings.length > 0) {
+        setHoldings(parsedPreview.holdings);
+      }
     }
 
     setHydrated(true);
+    fetchCore(false);
+  }, [fetchCore]);
 
-    loadCoreData()
-      .then(setCore)
-      .catch((err: unknown) =>
-        setCoreError(err instanceof Error ? err.message : "Failed to load market snapshots")
-      );
-  }, []);
+  useEffect(() => {
+    if (!rawInitialSearch || !pricesData || urlStateHydratedRef.current) return;
+    urlStateHydratedRef.current = true;
+    const validated = parsePortfolioStateFromSearch(rawInitialSearch, pricesData.assets);
+    if (validated.holdings.length > 0) {
+      setHoldings(validated.holdings);
+    } else if (validated.invalidTickers.length > 0) {
+      setHoldings(DEFAULT_HOLDINGS);
+    }
+    setInitialUrlState(validated);
+  }, [rawInitialSearch, pricesData]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -183,27 +222,40 @@ export default function HomePage() {
     if (!hydrated) return;
     const htmlLang = locale === "zh-TW" ? "zh-Hant" : locale === "zh-CN" ? "zh-Hans" : "en";
     document.documentElement.lang = htmlLang;
+    document.title = DOCUMENT_TITLE[locale];
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("lang")) {
+        if (locale === DEFAULT_LOCALE) {
+          url.searchParams.delete("lang");
+        } else {
+          url.searchParams.set("lang", locale);
+        }
+        window.history.replaceState(null, "", url.toString());
+      }
     } catch {
-      // Ignore storage failures in restricted contexts
+      // Ignore storage or history failures in restricted contexts
     }
   }, [locale, hydrated]);
 
   useEffect(() => {
-    if (activeTab !== "portfolio" || pricesData || pricesError) return;
-    loadUniversePrices()
-      .then(setPricesData)
-      .catch((err: unknown) =>
-        setPricesError(err instanceof Error ? err.message : "Failed to load price matrix")
-      );
-  }, [activeTab, pricesData, pricesError]);
+    if (activeTab !== "portfolio" || pricesData || pricesLoading || pricesError) return;
+    fetchPrices(false);
+  }, [activeTab, pricesData, pricesLoading, pricesError, fetchPrices]);
 
-  const clearAssetsQuery = useCallback(() => {
+  const clearPortfolioQuery = useCallback(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
-    if (url.searchParams.has("assets")) {
-      url.searchParams.delete("assets");
+    const portfolioKeys = ["assets", "rebal", "bench", "win", "rf", "tx", "shrink", "cap", "dca"];
+    let dirty = false;
+    for (const k of portfolioKeys) {
+      if (url.searchParams.has(k)) {
+        url.searchParams.delete(k);
+        dirty = true;
+      }
+    }
+    if (dirty) {
       window.history.replaceState(null, "", url.toString());
     }
   }, []);
@@ -212,20 +264,34 @@ export default function HomePage() {
     setHoldings(next);
   }, []);
 
+  const handleToggleTheme = useCallback((nextTheme: ThemeMode) => {
+    runWithViewTransition(() => setTheme(nextTheme));
+  }, []);
+
   const handleSelectTab = useCallback(
     (nextTab: ActiveTab) => {
       if (nextTab !== "portfolio") {
-        clearAssetsQuery();
+        clearPortfolioQuery();
       }
-      setActiveTab(nextTab);
+      runWithViewTransition(() => setActiveTab(nextTab));
       scrollTopRespectMotion();
     },
-    [clearAssetsQuery]
+    [clearPortfolioQuery]
   );
 
   const handleAddToPortfolio = useCallback((ticker: string) => {
     setPendingTicker(ticker.trim().toUpperCase());
-    setActiveTab("portfolio");
+    runWithViewTransition(() => setActiveTab("portfolio"));
+    scrollTopRespectMotion();
+  }, []);
+
+  const handleAddTickersBatch = useCallback((tickers: string[]) => {
+    const clean = Array.from(
+      new Set(tickers.map((tk) => tk.trim().toUpperCase()).filter(Boolean))
+    );
+    if (clean.length === 0) return;
+    setBatchTickersSignal({ id: Date.now(), tickers: clean });
+    runWithViewTransition(() => setActiveTab("portfolio"));
     scrollTopRespectMotion();
   }, []);
 
@@ -233,15 +299,72 @@ export default function HomePage() {
     setPendingTicker(null);
   }, []);
 
+  const handleConsumeBatchSignal = useCallback(() => {
+    setBatchTickersSignal(null);
+  }, []);
+
+  const handleConsumeUrlState = useCallback(() => {
+    setInitialUrlState(null);
+  }, []);
+
   const handleSelectPreset = useCallback((presetId: string) => {
     setPresetSignal({ id: presetId, nonce: Date.now() });
-    setActiveTab("portfolio");
+    runWithViewTransition(() => setActiveTab("portfolio"));
     scrollTopRespectMotion();
   }, []);
 
   const handleConsumePresetSignal = useCallback(() => {
     setPresetSignal(null);
   }, []);
+
+  const openFeedback = useCallback((cat: FeedbackCategory = "ticker", prefill = "") => {
+    setFeedbackCat(cat);
+    setFeedbackTitle(prefill);
+    setFeedbackOpen(true);
+  }, []);
+
+  // Linear-style global shortcuts (only when no modal/input is focused)
+  useEffect(() => {
+    const onGlobalShortcut = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (paletteOpen || coverageOpen || feedbackOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]')
+        ) {
+          return;
+        }
+      }
+      const key = e.key.toLowerCase();
+      if (key === "1") {
+        e.preventDefault();
+        handleSelectTab("sentiment");
+      } else if (key === "2") {
+        e.preventDefault();
+        handleSelectTab("sectors");
+      } else if (key === "3") {
+        e.preventDefault();
+        handleSelectTab("portfolio");
+      } else if (key === "t") {
+        e.preventDefault();
+        handleToggleTheme(theme === "dark" ? "light" : "dark");
+      } else if (key === "d" && core) {
+        e.preventDefault();
+        setCoverageOpen(true);
+      } else if (key === "f") {
+        e.preventDefault();
+        openFeedback("ticker", "");
+      }
+    };
+    window.addEventListener("keydown", onGlobalShortcut);
+    return () => window.removeEventListener("keydown", onGlobalShortcut);
+  }, [paletteOpen, coverageOpen, feedbackOpen, handleSelectTab, handleToggleTheme, theme, core, openFeedback]);
 
   const universeItems = useMemo(() => {
     if (pricesData?.assets && pricesData.assets.length > 0) {
@@ -259,9 +382,33 @@ export default function HomePage() {
   }, [core, pricesData]);
 
   const t = TEXT[locale].nav;
-  const shell = SHELL_COPY[locale];
+  const a11y = A11Y_LABELS[locale];
   const fgScore = core?.sentiment.current.score;
   const fgRating = core?.sentiment.current.rating;
+  const cov = core?.meta.data_coverage;
+  const priceStartYear = (cov?.price_start_date ?? core?.meta.history_start ?? "2006").slice(0, 4);
+  const priceEndYear = (cov?.price_end_date ?? core?.meta.latest_trading_day ?? "2026").slice(0, 4);
+  const universeCount = core?.meta.universe_count ?? universeItems.length;
+  const compactDataSpan = `${priceStartYear}–${priceEndYear} · ${universeCount}`;
+  const fullDataSpan = cov
+    ? `${cov.price_start_date} – ${cov.price_end_date} (${cov.price_trading_days.toLocaleString()} ${t.dataSpanDaysUnit})`
+    : core
+      ? `${core.meta.history_start} – ${core.meta.latest_trading_day}`
+      : "";
+  const sentimentDates = useMemo(() => {
+    const h = core?.sentiment.history ?? [];
+    if (h.length === 0) return undefined;
+    return { start: h[0].date, end: h[h.length - 1].date, count: h.length };
+  }, [core?.sentiment.history]);
+  const rrgDates = useMemo(() => {
+    const firstTrail = core?.sectors.sectors[0]?.trail ?? [];
+    if (firstTrail.length === 0) return undefined;
+    return {
+      start: firstTrail[0].date,
+      end: firstTrail[firstTrail.length - 1].date,
+      weeks: firstTrail.length,
+    };
+  }, [core?.sectors.sectors]);
   const isFallback =
     core?.meta.cnn_status !== "ok" || core?.meta.yf_status !== "ok";
   const showHealthBanner = Boolean(
@@ -293,9 +440,14 @@ export default function HomePage() {
                 </h1>
               </button>
               {core && (
-                <span className="tabular-nums shrink-0 whitespace-nowrap text-[13px] text-[var(--text-secondary)] lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => setCoverageOpen(true)}
+                  aria-label={a11y.coverageBtn}
+                  className="tabular-nums shrink-0 whitespace-nowrap rounded px-1 py-0.5 text-[13px] text-[var(--text-secondary)] transition-colors duration-150 hover:text-[var(--text-primary)] lg:hidden"
+                >
                   {core.meta.latest_trading_day}
-                </span>
+                </button>
               )}
             </div>
 
@@ -303,8 +455,17 @@ export default function HomePage() {
             <div className="flex shrink-0 items-center gap-1 lg:hidden">
               <button
                 type="button"
+                onClick={() => openFeedback("ticker", "")}
+                aria-label={a11y.feedbackBtn}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" strokeWidth={1.7} />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setPaletteOpen(true)}
-                aria-label={shell.cmdAria}
+                aria-label={a11y.commandPalette}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <Search className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -312,19 +473,20 @@ export default function HomePage() {
 
               <div
                 role="group"
-                aria-label="Language switcher"
+                aria-label={a11y.languageSwitcher}
                 className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[13px]"
               >
                 {LOCALE_OPTIONS.map((opt) => (
                   <button
                     key={opt.code}
                     type="button"
+                    aria-pressed={locale === opt.code}
                     onClick={() => setLocale(opt.code)}
                     aria-label={opt.label}
                     className={`rounded px-1 py-0.5 leading-tight transition-colors duration-150 sm:px-1.5 ${
                       locale === opt.code
-                        ? "bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        ? "atlas-tab-active"
+                        : "border border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {SHORT_LOCALE_LABEL[opt.code]}
@@ -334,8 +496,8 @@ export default function HomePage() {
 
               <button
                 type="button"
-                onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                aria-label={theme === "dark" ? shell.themeToLight : shell.themeToDark}
+                onClick={() => handleToggleTheme(theme === "dark" ? "light" : "dark")}
+                aria-label={theme === "dark" ? a11y.themeToLight : a11y.themeToDark}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 {theme === "dark" ? (
@@ -349,8 +511,8 @@ export default function HomePage() {
 
           {/* Row 2 (mobile) / Center (desktop): Primary tabs */}
           <nav
-            aria-label="Primary dashboard sections"
-            className="mt-2 grid grid-cols-3 gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[13px] lg:mt-0 lg:flex lg:shrink-0 lg:items-center lg:gap-1"
+            aria-label={a11y.primaryNav}
+            className="mt-2 grid grid-cols-3 gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[13px] lg:mt-0 lg:flex lg:shrink-0 lg:items-center lg:gap-1"
           >
             {tabItems.map((tab) => {
               const Icon = tab.icon;
@@ -361,10 +523,10 @@ export default function HomePage() {
                   type="button"
                   onClick={() => handleSelectTab(tab.id)}
                   aria-current={active ? "page" : undefined}
-                  className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded px-1.5 py-1.5 font-medium transition-colors duration-150 lg:shrink-0 lg:px-3 ${
+                  className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md px-1.5 py-1.5 font-medium transition-colors duration-150 lg:shrink-0 lg:px-3 ${
                     active
-                      ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      ? "atlas-tab-active"
+                      : "border border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <Icon className="hidden h-3.5 w-3.5 shrink-0 lg:inline" strokeWidth={1.6} />
@@ -375,15 +537,21 @@ export default function HomePage() {
           </nav>
 
           {/* Desktop right status & controls */}
-          <div className="hidden shrink-0 items-center gap-3 text-[13px] text-[var(--text-secondary)] lg:flex">
+          <div className="hidden shrink-0 items-center gap-2 text-[13px] text-[var(--text-secondary)] lg:flex">
             {core && (
               <>
-                <span className="whitespace-nowrap">
-                  {t.asOf}{" "}
+                <button
+                  type="button"
+                  onClick={() => setCoverageOpen(true)}
+                  aria-label={a11y.coverageBtn}
+                  title={fullDataSpan}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 text-[13px] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <Database className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.7} />
                   <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                    {core.meta.latest_trading_day}
+                    {compactDataSpan}
                   </span>
-                </span>
+                </button>
                 {fgScore !== undefined && fgRating && (
                   <span className="hidden whitespace-nowrap xl:inline">
                     {t.fgShort}{" "}
@@ -400,8 +568,19 @@ export default function HomePage() {
 
             <button
               type="button"
+              onClick={() => openFeedback("ticker", "")}
+              aria-label={a11y.feedbackBtn}
+              title={t.feedbackBtn}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 text-[13px] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <span className="hidden 2xl:inline">{t.feedbackBtn}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setPaletteOpen(true)}
-              aria-label={shell.cmdAria}
+              aria-label={a11y.commandPalette}
               className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 text-[13px] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <Search className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -410,18 +589,19 @@ export default function HomePage() {
 
             <div
               role="group"
-              aria-label="Language switcher"
-              className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[13px]"
+              aria-label={a11y.languageSwitcher}
+              className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5 text-[13px]"
             >
               {LOCALE_OPTIONS.map((opt) => (
                 <button
                   key={opt.code}
                   type="button"
+                  aria-pressed={locale === opt.code}
                   onClick={() => setLocale(opt.code)}
-                  className={`whitespace-nowrap rounded px-2 py-1 transition-colors duration-150 ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1 transition-colors duration-150 ${
                     locale === opt.code
-                      ? "bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      ? "atlas-tab-active"
+                      : "border border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {opt.label}
@@ -431,9 +611,9 @@ export default function HomePage() {
 
             <button
               type="button"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              aria-label={theme === "dark" ? shell.themeToLight : shell.themeToDark}
-              title={theme === "dark" ? shell.themeToLight : shell.themeToDark}
+              onClick={() => handleToggleTheme(theme === "dark" ? "light" : "dark")}
+              aria-label={theme === "dark" ? a11y.themeToLight : a11y.themeToDark}
+              title={theme === "dark" ? a11y.themeToLight : a11y.themeToDark}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               {theme === "dark" ? (
@@ -454,17 +634,17 @@ export default function HomePage() {
             className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[var(--warning)]/35 bg-[var(--bg-surface)] px-3.5 py-2 text-[13px] text-[var(--warning)]"
           >
             <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.6} />
-            {isFallback && <span className="font-medium">{shell.fallbackBadge}</span>}
+            {isFallback && <span className="font-medium">{t.fallback}</span>}
             {core.meta.staleness_days > 3 && (
               <span className="tabular-nums">
-                {shell.stalePrefix}
+                {t.stalePrefix}
                 {core.meta.staleness_days}
-                {shell.staleSuffix}
+                {t.staleSuffix}
               </span>
             )}
             {core.meta.failed_tickers.length > 0 && (
               <span className="tabular-nums">
-                {shell.failedPrefix}
+                {t.failedPrefix}
                 {core.meta.failed_tickers.join(", ")}
               </span>
             )}
@@ -472,17 +652,28 @@ export default function HomePage() {
         )}
 
         {coreError && (
-          <div className="mb-6 flex items-center gap-2 rounded-lg border border-[var(--negative)]/40 bg-[var(--bg-surface)] p-4 text-[14px] text-[var(--negative)]">
-            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.6} />
-            <span>
-              {t.loadFail}
-              {coreError}
-            </span>
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--negative)]/40 bg-[var(--bg-surface)] p-4 text-[14px] text-[var(--negative)]">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+              <span>
+                {t.loadFail}
+                {coreError}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchCore(true)}
+              aria-label={a11y.retryLoad}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent)]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {t.retryBtn}
+            </button>
           </div>
         )}
 
         {!core && !coreError && (
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center text-[14px] text-[var(--text-secondary)]">
+          <div className="atlas-card p-12 text-center text-[14px] text-[var(--text-secondary)]">
             {t.loading}
           </div>
         )}
@@ -492,9 +683,17 @@ export default function HomePage() {
             <SentimentTab
               sentiment={core.sentiment}
               scannerData={core.scannerAndCorr}
+              meta={core.meta}
               locale={locale}
               theme={theme}
+              pricesData={pricesData}
+              pricesLoading={pricesLoading}
+              pricesError={pricesError}
+              onEnsurePrices={handleEnsurePrices}
+              onRetryPrices={handleRetryPrices}
               onAddToPortfolio={handleAddToPortfolio}
+              onAddTickersBatch={handleAddTickersBatch}
+              onRequestFeedback={openFeedback}
             />
           </div>
         )}
@@ -504,9 +703,11 @@ export default function HomePage() {
             <SectorRotationTab
               sectorsData={core.sectors}
               scannerAndCorr={core.scannerAndCorr}
+              meta={core.meta}
               locale={locale}
               theme={theme}
               onAddToPortfolio={handleAddToPortfolio}
+              onAddTickersBatch={handleAddTickersBatch}
             />
           </div>
         )}
@@ -525,18 +726,51 @@ export default function HomePage() {
               onConsumeAddTicker={handleConsumeAddTicker}
               presetSignal={presetSignal}
               onConsumePresetSignal={handleConsumePresetSignal}
+              initialUrlState={initialUrlState}
+              onConsumeUrlState={handleConsumeUrlState}
+              onRetryPrices={handleRetryPrices}
+              batchTickersSignal={batchTickersSignal}
+              onConsumeBatchSignal={handleConsumeBatchSignal}
+              onRequestTickerFeedback={(q) => openFeedback("ticker", q)}
             />
           </div>
         )}
       </main>
 
       <footer className="mx-auto mt-10 max-w-7xl border-t border-[var(--border-subtle)] px-4 py-6 text-[13px] text-[var(--text-secondary)] sm:px-6">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
             <p className="text-[var(--text-primary)]">{t.footerLeft}</p>
-            <p className="text-[var(--text-muted)]">{shell.footerMethod}</p>
+            <p className="text-[var(--text-muted)]">{t.footerMethod}</p>
+            {core && fullDataSpan && (
+              <p className="tabular-nums text-[var(--text-muted)]">
+                {t.dataSpanPrefix} {fullDataSpan} · {t.asOf} {core.meta.latest_trading_day}
+              </p>
+            )}
           </div>
-          <p className="shrink-0 text-[var(--text-muted)]">{t.footerRight}</p>
+          <div className="flex flex-col items-start gap-2 lg:items-end">
+            <div className="atlas-no-print flex flex-wrap items-center gap-3">
+              {core && (
+                <button
+                  type="button"
+                  onClick={() => setCoverageOpen(true)}
+                  className="inline-flex items-center gap-1 text-[var(--text-secondary)] underline-offset-4 transition-colors duration-150 hover:text-[var(--accent)] hover:underline"
+                >
+                  <Database className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>{t.coverageBtn}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openFeedback("ticker", "")}
+                className="inline-flex items-center gap-1 text-[var(--text-secondary)] underline-offset-4 transition-colors duration-150 hover:text-[var(--accent)] hover:underline"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                <span>{t.feedbackBtn}</span>
+              </button>
+            </div>
+            <p className="shrink-0 text-[var(--text-muted)]">{t.footerRight}</p>
+          </div>
         </div>
       </footer>
 
@@ -548,10 +782,39 @@ export default function HomePage() {
         activeTab={activeTab}
         universe={universeItems}
         onSelectTab={handleSelectTab}
-        onToggleTheme={setTheme}
+        onToggleTheme={handleToggleTheme}
         onSelectLocale={setLocale}
         onSelectPreset={handleSelectPreset}
         onAddToPortfolio={handleAddToPortfolio}
+        onOpenFeedback={openFeedback}
+        onOpenCoverage={core ? () => setCoverageOpen(true) : undefined}
+      />
+
+      {core && (
+        <DataCoveragePopover
+          open={coverageOpen}
+          onClose={() => setCoverageOpen(false)}
+          locale={locale}
+          meta={core.meta}
+          sentimentDates={sentimentDates}
+          rrgDates={rrgDates}
+          assetsCount={universeCount}
+          onOpenFeedbackWithTicker={() => openFeedback("ticker", "")}
+        />
+      )}
+
+      <FeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        locale={locale}
+        initialCategory={feedbackCat}
+        initialTitle={feedbackTitle}
+        context={{
+          activeTab,
+          theme,
+          latestTradingDay: core?.meta.latest_trading_day,
+          dataSpan: fullDataSpan || undefined,
+        }}
       />
     </div>
   );

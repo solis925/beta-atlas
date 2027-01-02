@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import * as echarts from "echarts";
 import type { EChartsOption } from "echarts";
 import { Download } from "lucide-react";
-import { getChartPalette, type ThemeMode } from "@/lib/theme";
+import { CHART_FONT_FAMILY, getChartPalette, type ThemeMode } from "@/lib/theme";
 
 export interface EChartBoxProps {
   option: EChartsOption;
@@ -42,12 +42,18 @@ export default function EChartBox({
     };
     instance.on("click", handleClick);
 
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      instance.resize();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        instance.resize();
+      });
     });
     observer.observe(el);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       instance.off("click", handleClick);
       instance.dispose();
@@ -55,10 +61,22 @@ export default function EChartBox({
     };
   }, []);
 
+  const mergedOption = useMemo<EChartsOption>(() => {
+    const baseTextStyle =
+      option.textStyle && !Array.isArray(option.textStyle) ? option.textStyle : {};
+    return {
+      ...option,
+      textStyle: {
+        fontFamily: CHART_FONT_FAMILY,
+        ...baseTextStyle,
+      },
+    };
+  }, [option]);
+
   useEffect(() => {
     if (!chartRef.current) return;
-    chartRef.current.setOption(option, { notMerge: true, lazyUpdate: true });
-  }, [option]);
+    chartRef.current.setOption(mergedOption, { notMerge: true, lazyUpdate: true });
+  }, [mergedOption]);
 
   const handleExportPng = useCallback(() => {
     const instance = chartRef.current;
@@ -93,7 +111,7 @@ export default function EChartBox({
         onClick={handleExportPng}
         aria-label={exportLabel}
         title={exportLabel}
-        className="absolute right-1.5 top-1.5 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] opacity-0 backdrop-blur-sm transition-opacity duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+        className="atlas-chart-export absolute right-1.5 top-1.5 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] backdrop-blur-sm transition-opacity duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
       >
         <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
       </button>

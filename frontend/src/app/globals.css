@@ -18,6 +18,10 @@ html.dark {
   --negative: #f87171;
   --warning: #ebb152;
   --header-bg: rgba(9, 9, 11, 0.88);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --tab-active-bg: #222229;
+  --tab-active-border: rgba(255, 255, 255, 0.14);
+  --tab-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --slider-track: rgba(255, 255, 255, 0.16);
   --slider-thumb: #ededef;
   --slider-thumb-ring: #09090b;
@@ -43,6 +47,10 @@ html.light {
   --negative: #b91c1c;
   --warning: #9a3412;
   --header-bg: rgba(246, 247, 249, 0.9);
+  --card-shadow: 0 1px 2px rgba(17, 19, 24, 0.05);
+  --tab-active-bg: #ffffff;
+  --tab-active-border: rgba(17, 19, 24, 0.12);
+  --tab-active-shadow: 0 1px 2px rgba(17, 19, 24, 0.08);
   --slider-track: rgba(17, 19, 24, 0.16);
   --slider-thumb: #111318;
   --slider-thumb-ring: #ffffff;
@@ -66,9 +74,62 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Institutional surface & typography utilities */
+.atlas-card {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  box-shadow: var(--card-shadow);
+}
+
+.atlas-subpanel {
+  border-radius: 0.5rem;
+  background-color: var(--bg-subtle);
+}
+
+.atlas-tab-active {
+  background-color: var(--tab-active-bg);
+  border: 1px solid var(--tab-active-border);
+  box-shadow: var(--tab-active-shadow);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.atlas-num-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.atlas-scroll-fade {
+  position: relative;
+  overflow-x: auto;
+  background-image:
+    linear-gradient(to right, var(--bg-surface), var(--bg-surface)),
+    linear-gradient(to right, var(--bg-surface), var(--bg-surface)),
+    linear-gradient(to right, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0)),
+    linear-gradient(to left, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0));
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 20px 100%, 20px 100%, 12px 100%, 12px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.atlas-chart-export {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .atlas-chart-export {
+    opacity: 0.78;
+  }
 }
 
 /* Custom subtle range slider (dark & light aware) */
@@ -158,8 +219,28 @@ input[type="checkbox"].atlas-checkbox:checked::after {
   animation: atlasViewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes atlasFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes atlasFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+::view-transition-old(root) {
+  animation: atlasFadeOut 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+::view-transition-new(root) {
+  animation: atlasFadeIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .atlas-view-enter {
+  .atlas-view-enter,
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
     animation: none;
   }
 
@@ -172,5 +253,42 @@ input[type="checkbox"].atlas-checkbox:checked::after {
 
   html {
     scroll-behavior: auto;
+  }
+}
+
+/* Clean print / PDF report layout */
+@media print {
+  :root,
+  html.dark,
+  html.light {
+    color-scheme: light;
+    --bg-canvas: #ffffff;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f3f4f6;
+    --bg-subtle: #f8fafc;
+    --border-subtle: rgba(17, 19, 24, 0.16);
+    --border-strong: rgba(17, 19, 24, 0.28);
+    --text-primary: #111318;
+    --text-secondary: #374151;
+    --text-muted: #4b5563;
+  }
+
+  header,
+  .atlas-no-print,
+  .atlas-chart-export,
+  [role="dialog"] {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #111318 !important;
+  }
+
+  .atlas-card,
+  section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
   }
 }

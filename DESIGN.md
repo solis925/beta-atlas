@@ -17,6 +17,7 @@ colors:
     positive: "#34D399"
     negative: "#F87171"
     warning: "#EBB152"
+    neutral-warn: "#EBB152"
     neutral: "#9BA1AE"
     benchmark: "#CBD5E1"
   light:
@@ -34,6 +35,7 @@ colors:
     positive: "#047857"
     negative: "#B91C1C"
     warning: "#9A3412"
+    neutral-warn: "#B45309"
     neutral: "#4B5563"
     benchmark: "#334155"
 typography:
@@ -119,7 +121,13 @@ BetaAtlas 採用雙主題金融分析介面設計，兼顧高密度數值閱讀�
 - 所有可互動元素（按鈕、切換列、自訂核取方塊、滑桿、命令面板項目）具備清晰的 `:focus-visible` 鍵盤焦點外框，並支援完整的 ARIA 標籤與鍵盤導航。
 
 ## Components
-- **Top Bar**：品牌識別、三頁分頁切換、`⌘K` 命令面板觸發器、語言切換與暗／淺主題切換。
-- **Command Palette**：`Cmd/Ctrl + K` 喚起的無障礙對話框，支援分頁跳轉、主題與語言切換、經典組合預設與股票代號搜尋加入組合。
-- **EChartBox**：響應式 ECharts 容器，內建 `ResizeObserver` 與懸浮／聚焦顯示的 2x PNG 匯出按鈕（依當前主題自動填入背景色）。
+- **Top Bar**：品牌識別（`BrandLogo` / `icon.svg` 主色統一對齊 `#75A4F5` / `#1D4ED8`）、三頁分頁切換（`.atlas-tab-active` 雙主題高辨識選中態）、`⌘K` 命令面板觸發器、語言切換與暗／淺主題切換。
+- **Command Palette**：`Cmd/Ctrl + K` 喚起的無障礙對話框，具完整 ARIA `combobox` / `listbox` / `aria-activedescendant` 語意與 `focus-within` 柔和焦點，支援分頁跳轉、主題與語言切換、經典組合預設與股票代號搜尋加入組合。
+- **EChartBox**：響應式 ECharts 容器，自動注入 `CHART_FONT_FAMILY` 與 rAF 防抖 `ResizeObserver`，內建懸浮／聚焦與觸控裝置半透明常駐的 2x PNG 匯出按鈕（`.atlas-chart-export`）。
 - **Form Controls**：`.atlas-slider` 與 `.atlas-checkbox` 雙主題訂製樣式，消除暗色模式下原生亮白控制項的刺眼反差。
+
+## Charts & Financial Tables
+- **統一圖表基底**：所有 ECharts 圖表一律透過 `frontend/src/lib/theme.ts` 的 `createBaseChartConfig(theme)` 與 `formatTooltipCard()` 建立，確保全站 Canvas 字體與 DOM 一致（`Inter` + 繁簡中文系統棧）、軸字號 `>= 11.5px`、統一 `roundRect` 現代圖例（禁止舊式 `-○-` 預設符號）、1px 虛線十字準星與毛玻璃 `tabular-nums` 左右對齊 Tooltip。
+- **WCAG 熱力圖與儀表對比門檻**：淺色相關性熱力圖透過 `getHeatmapTextColor(val, theme)` 於 `|r| >= 0.62` 自動切換白字（確保全格 `>= 4.5:1`）；淺色 CNN 儀表盤中性黃段統一採用 `#B45309`（`5.02:1`）。
+- **金融表格對齊與捲動規範**：所有數據表遵循金融終端標準——文字／代號／象限欄**左對齊**，價格／報酬率／風險指標／RS 數值欄一律**右對齊**（`.atlas-num-col`）並啟用 `tabular-nums`；窄視口溢出容器套用 `.atlas-scroll-fade` 提供捲動邊緣提示。
+- **卡片材質與列印友善**：外層主面板套用 `.atlas-card`（暗色 `inset 0 1px 0 rgba(255,255,255,0.045)` 微光高光、淺色柔和微影），內部次級資訊以 hairline 分隔線或無框 `.atlas-subpanel` 區分，避免「卡片套卡片」；支援 `@media print` 乾淨白底列印報告。

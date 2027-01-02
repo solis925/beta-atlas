@@ -5,12 +5,23 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
 
 from .universe import ASSETS
+
+
+def get_eastern_now(now_utc: dt.datetime | None = None) -> dt.datetime:
+    """Return current US Eastern time (EST/EDT via ZoneInfo, fallback UTC-5)."""
+    base = now_utc or dt.datetime.now(dt.timezone.utc)
+    try:
+        return base.astimezone(ZoneInfo("America/New_York"))
+    except Exception:  # noqa: BLE001
+        return base.astimezone(dt.timezone(dt.timedelta(hours=-5)))
 
 
 def _clean_series(series: pd.Series) -> pd.Series:
@@ -20,25 +31,34 @@ def _clean_series(series: pd.Series) -> pd.Series:
     return s
 
 
-def _download_single(ticker: str, start: str) -> tuple[pd.Series, pd.Series]:
-    df = yf.download(
-        ticker,
-        start=start,
-        auto_adjust=True,
-        progress=False,
-        threads=False,
-    )
-    if df is None or df.empty:
-        raise ValueError(f"Empty dataframe returned for {ticker}")
+def _download_single(ticker: str, start: str, retries: int = 3) -> tuple[pd.Series, pd.Series]:
+    last_err: Exception | None = None
+    for attempt in range(max(1, retries)):
+        try:
+            df = yf.download(
+                ticker,
+                start=start,
+                auto_adjust=True,
+                progress=False,
+                threads=False,
+            )
+            if df is None or df.empty:
+                raise ValueError(f"Empty dataframe returned for {ticker}")
 
-    if isinstance(df.columns, pd.MultiIndex):
-        close = df["Close"][ticker] if ticker in df["Close"].columns else df["Close"].iloc[:, 0]
-        vol = df["Volume"][ticker] if ticker in df["Volume"].columns else df["Volume"].iloc[:, 0]
-    else:
-        close = df["Close"]
-        vol = df["Volume"] if "Volume" in df.columns else pd.Series(0.0, index=df.index)
+            if isinstance(df.columns, pd.MultiIndex):
+                close = df["Close"][ticker] if ticker in df["Close"].columns else df["Close"].iloc[:, 0]
+                vol = df["Volume"][ticker] if ticker in df["Volume"].columns else df["Volume"].iloc[:, 0]
+            else:
+                close = df["Close"]
+                vol = df["Volume"] if "Volume" in df.columns else pd.Series(0.0, index=df.index)
 
-    return _clean_series(close), _clean_series(vol)
+            return _clean_series(close), _clean_series(vol)
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            if attempt < retries - 1:
+                time.sleep(1.5 * (2**attempt))
+
+    raise ValueError(f"Failed to download {ticker} after {retries} attempts: {last_err}")
 
 
 def fetch_universe_market_data(
@@ -117,13 +137,16 @@ def fetch_universe_market_data(
     master_index = close_map["SPY"].index.sort_values()
     prices_df = pd.DataFrame(index=master_index)
     volumes_df = pd.DataFrame(index=master_index)
+    stale_tickers: list[str] = []
 
     for ticker in tickers:
         if ticker in close_map:
-            # Align to master calendar; forward-fill tiny 1-2 day internal gaps only AFTER first_date
+            # Align to master calendar; forward-fill tiny 1-3 day internal gaps only AFTER first_date
             s = close_map[ticker].reindex(master_index)
             first_valid = s.first_valid_index()
             if first_valid is not None:
+                if pd.isna(s.iloc[-1]):
+                    stale_tickers.append(ticker)
                 after = s.loc[first_valid:].ffill(limit=3)
                 s.loc[first_valid:] = after
             prices_df[ticker] = s
@@ -133,8 +156,8 @@ def fetch_universe_market_data(
             volumes_df[ticker] = pd.Series(index=master_index, dtype="float64")
 
     latest_date = master_index[-1].strftime("%Y-%m-%d")
-    today_utc = dt.datetime.now(dt.timezone.utc).date()
-    staleness_days = (today_utc - master_index[-1].date()).days
+    today_et = get_eastern_now().date()
+    staleness_days = max(0, (today_et - master_index[-1].date()).days)
 
     status_info = {
         "yf_status": "ok" if not failed and not restored_from_cache else "partial_fallback",
@@ -142,6 +165,7 @@ def fetch_universe_market_data(
         "staleness_days": staleness_days,
         "failed_tickers": failed,
         "restored_from_cache": restored_from_cache,
+        "stale_tickers": stale_tickers,
         "total_assets": len(tickers),
         "active_assets": int(prices_df.notna().any().sum()),
     }

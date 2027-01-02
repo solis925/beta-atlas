@@ -94,3 +94,73 @@ def test_lagged_regime_stats_has_zero_lookahead() -> None:
 
     assert res_base["lagged_1d"] == res_mut["lagged_1d"]
     assert res_base["same_day"] != res_mut["same_day"]
+
+
+def test_rrg_never_emits_future_dates_and_handles_short_series() -> None:
+    # End on Thursday 2026-12-31 -> last trail date must be <= 2026-12-31 (not 2027-01-01!)
+    dates = pd.bdate_range("2024-01-02", "2026-12-31")
+    rng = np.random.default_rng(11)
+    spy = pd.Series(100.0 * np.exp(np.cumsum(rng.normal(0.0002, 0.01, len(dates)))), index=dates)
+    sec = spy * (1.0 + 0.08 * np.sin(np.linspace(0, 8 * np.pi, len(dates))))
+
+    res = compute_rrg_series(sec, spy, trail_weeks=12)
+    assert res["trail"][-1]["date"] == "2026-12-31"
+    assert res["is_partial_week"] is True
+    assert res["weeks_in_quadrant"] >= 1
+    assert res["distance_from_center"] >= 0.0
+    assert res["heading_deg"] is None or (0.0 <= res["heading_deg"] < 360.0)
+
+    short = compute_rrg_series(sec.iloc[:100], spy.iloc[:100])
+    assert short["quadrant"] == "Neutral"
+    assert short["trail"] == []
+
+
+def test_sectors_payload_ytd_first_trading_day_and_rsi_flat() -> None:
+    from data_pipeline.calculators import compute_sectors_rrg_payload
+
+    # Cross into new year with only 1 trading day in 2026 (Jan 1 holiday excluded)
+    dates = pd.bdate_range("2024-01-02", "2026-01-02")
+    dates = dates[dates != pd.Timestamp("2026-01-01")]
+    spy = pd.Series(np.linspace(100.0, 120.0, len(dates)), index=dates)
+    xlk = pd.Series(np.linspace(100.0, 130.0, len(dates)), index=dates)
+    xlk.iloc[-1] = xlk.iloc[-2] * 1.02
+    spy.iloc[-1] = spy.iloc[-2] * 1.01
+    df = pd.DataFrame({"SPY": spy, "XLK": xlk}, index=dates)
+
+    payload = compute_sectors_rrg_payload(df, trail_weeks=8)
+    xlk_row = payload["sectors"][0]
+    assert xlk_row["ticker"] == "XLK"
+    assert xlk_row["rel_ytd_pct"] == 1.0
+    assert xlk_row["rel_60d_curve"][0] == 100.0
+
+    # Flat RSI -> 50.0, insufficient -> None
+    flat = pd.Series([100.0] * 30, index=pd.bdate_range("2025-01-01", periods=30))
+    assert compute_rsi(flat, 14) == 50.0
+    assert compute_rsi(flat.iloc[:10], 14) is None
+
+
+def test_scanner_volume_alignment_and_regime_small_sample_guard() -> None:
+    dates = pd.bdate_range("2025-01-02", periods=40)
+    df = pd.DataFrame(
+        {
+            "SPY": np.linspace(100.0, 110.0, len(dates)),
+            "^VIX": [30.0] * len(dates),
+        },
+        index=dates,
+    )
+    vols = pd.DataFrame({"SPY": [1_000_000.0 + i * 1000 for i in range(len(dates))], "^VIX": [np.nan] * len(dates)}, index=dates)
+    vols.iloc[-1, vols.columns.get_loc("SPY")] = np.nan  # latest day volume missing
+    out = compute_scanner_and_corr(df, vols)
+    spy_scan = next(r for r in out["scanner"] if r["ticker"] == "SPY")
+    assert spy_scan["vol_zscore_20d"] is None
+
+    # Regime stats with <5 days should expose mean_daily_pct and suppress noisy ann_return_pct
+    hist = [{"date": dates[i].strftime("%Y-%m-%d"), "score": 30.0, "rating": "fear"} for i in range(3)]
+    reg = compute_sentiment_regime_stats(hist, df, target_tickers=["SPY"])
+    fear_row = next(r for r in reg["lagged_1d"] if r["bucket"] == "fear")
+    assert fear_row["days"] <= 4
+    assert fear_row["assets"]["SPY"]["ann_return_pct"] is None
+    assert fear_row["assets"]["SPY"]["mean_daily_pct"] is not None
+    # Empty history guard
+    empty = compute_sentiment_regime_stats([], df, target_tickers=["SPY"])
+    assert empty["sample_days"] == 0

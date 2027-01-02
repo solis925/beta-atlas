@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a new analytics metric, visualization, or workflow improvement for BetaAtlas.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem / Research Motivation
+      description: What investment research or risk analysis workflow would this feature help solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the desired metric, chart, or UI interaction. Remember BetaAtlas is a static-first client-side analytics platform.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - Nice to have
+        - Important for my workflow
+        - High priority / Blocking
+    validations:
+      required: false

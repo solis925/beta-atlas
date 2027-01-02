@@ -74,3 +74,31 @@ def test_fetch_cnn_raises_without_cache(tmp_path: pathlib.Path) -> None:
     mock_session.get.side_effect = RuntimeError("Network down")
     with pytest.raises(RuntimeError):
         fetch_cnn_sentiment(existing_json_path=tmp_path / "missing.json", retries=1, session=mock_session)
+
+
+def test_rating_bucket_thresholds_and_invalid_payload(tmp_path: pathlib.Path) -> None:
+    from data_pipeline.fetch_cnn import rating_bucket
+
+    assert rating_bucket(0) == "extreme fear"
+    assert rating_bucket(24.99) == "extreme fear"
+    assert rating_bucket(25.0) == "fear"
+    assert rating_bucket(44.99) == "fear"
+    assert rating_bucket(45.0) == "neutral"
+    assert rating_bucket(55.0) == "neutral"
+    assert rating_bucket(55.01) == "greed"
+    assert rating_bucket(75.0) == "greed"
+    assert rating_bucket(75.01) == "extreme greed"
+
+    with pytest.raises(ValueError, match="score"):
+        parse_cnn_payload({"fear_and_greed": {}})
+
+    # Corrupted cache file should be ignored gracefully and still succeed when HTTP works
+    bad_cache = tmp_path / "corrupt.json"
+    bad_cache.write_text("{bad json", encoding="utf-8")
+    mock_session = MagicMock()
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = _sample_cnn_raw()
+    mock_session.get.return_value = mock_resp
+    data, status = fetch_cnn_sentiment(existing_json_path=bad_cache, retries=1, session=mock_session)
+    assert status == "ok"
+    assert data["current"]["score"] == 41.5

@@ -5,8 +5,8 @@ interface BrandLogoProps {
 }
 
 /**
- * BetaAtlas F2 訂製品牌標誌：Atlas 經緯外環 × 雙色幾何 β × 冷藍焦點
- * 自動跟隨 globals.css 深／淺主題語意變數。
+ * BetaAtlas F2 訂製品牌標誌：Atlas 經緯外環 × 雙色幾何 β × 冷藍焦點（#75A4F5 / #1D4ED8）
+ * 自動跟隨 globals.css 深／淺主題語意變數，與 icon.svg / DESIGN.md 單一事實來源對齊。
  */
 export default function BrandLogo({ className = "h-7 w-7" }: BrandLogoProps) {
   return (
@@ -15,7 +15,7 @@ export default function BrandLogo({ className = "h-7 w-7" }: BrandLogoProps) {
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
-      className={className}
+      className={`block ${className}`}
     >
       <rect
         x="1"

@@ -16,7 +16,7 @@ from .calculators import (
     compute_sentiment_regime_stats,
 )
 from .fetch_cnn import fetch_cnn_sentiment
-from .fetch_market import fetch_universe_market_data
+from .fetch_market import fetch_universe_market_data, get_eastern_now
 from .universe import ASSETS, PRESET_PORTFOLIOS
 
 DEFAULT_OUTPUT_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend" / "public" / "data"
@@ -42,6 +42,7 @@ def build_universe_prices_payload(prices_df: pd.DataFrame) -> dict[str, Any]:
         col = prices_df[meta.ticker]
         first_valid = col.first_valid_index()
         first_date_str = first_valid.strftime("%Y-%m-%d") if first_valid is not None else None
+        valid_days = int(col.notna().sum())
 
         # Round to 2 decimals (>=10) or 4 decimals (<10) to keep payload compact
         rounded: list[float | None] = []
@@ -59,6 +60,7 @@ def build_universe_prices_payload(prices_df: pd.DataFrame) -> dict[str, Any]:
                 "name": meta.name,
                 "category": meta.category,
                 "first_date": first_date_str,
+                "valid_days": valid_days,
                 "investable": meta.category != "volatility",
             }
         )
@@ -85,7 +87,7 @@ def run_build(output_dir: pathlib.Path = DEFAULT_OUTPUT_DIR) -> dict[str, Any]:
     # 1. Fetch CNN Fear & Greed (with archived incremental history + cached fallback)
     cnn_payload, cnn_status = fetch_cnn_sentiment(existing_json_path=sentiment_path)
 
-    # 2. Fetch 48-asset public universe
+    # 2. Fetch public asset universe
     prices_df, volumes_df, market_status = fetch_universe_market_data(
         start_date="2006-01-01",
         existing_prices_path=prices_path,
@@ -100,21 +102,41 @@ def run_build(output_dir: pathlib.Path = DEFAULT_OUTPUT_DIR) -> dict[str, Any]:
     prices_payload = build_universe_prices_payload(prices_df)
 
     now_utc = dt.datetime.now(dt.timezone.utc)
-    now_et = now_utc.astimezone(dt.timezone(dt.timedelta(hours=-5)))
+    now_et = get_eastern_now(now_utc)
+    tz_abbr = now_et.tzname() or "EST"
+    if tz_abbr not in ("EST", "EDT"):
+        tz_abbr = "EST"
+
+    sent_hist = cnn_payload.get("history", [])
+    rrg_trails = [s.get("trail", []) for s in sectors_payload.get("sectors", []) if s.get("trail")]
+    rrg_ref_trail = max(rrg_trails, key=len) if rrg_trails else []
+    data_coverage = {
+        "price_start_date": prices_payload["start_date"],
+        "price_end_date": prices_payload["end_date"],
+        "price_trading_days": prices_payload["trading_days"],
+        "sentiment_start_date": sent_hist[0]["date"] if sent_hist else "",
+        "sentiment_end_date": sent_hist[-1]["date"] if sent_hist else "",
+        "sentiment_days": len(sent_hist),
+        "rrg_start_date": rrg_ref_trail[0]["date"] if rrg_ref_trail else "",
+        "rrg_end_date": rrg_ref_trail[-1]["date"] if rrg_ref_trail else sectors_payload.get("as_of", ""),
+        "rrg_weeks": len(rrg_ref_trail),
+    }
 
     meta_payload = {
         "project": "BetaAtlas",
         "generated_at_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "generated_at_est": now_et.strftime("%Y-%m-%d %H:%M EST"),
+        "generated_at_est": f"{now_et.strftime('%Y-%m-%d %H:%M')} {tz_abbr}",
         "latest_trading_day": market_status["latest_trading_day"],
         "staleness_days": market_status["staleness_days"],
         "cnn_status": cnn_status,
         "yf_status": market_status["yf_status"],
         "failed_tickers": market_status["failed_tickers"],
         "restored_from_cache": market_status["restored_from_cache"],
+        "stale_tickers": market_status.get("stale_tickers", []),
         "universe_count": market_status["active_assets"],
         "history_start": prices_payload["start_date"],
-        "cnn_history_days": len(cnn_payload.get("history", [])),
+        "cnn_history_days": len(sent_hist),
+        "data_coverage": data_coverage,
     }
 
     _atomic_write_json(output_dir / "sentiment.json", cnn_payload)

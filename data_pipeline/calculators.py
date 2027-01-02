@@ -48,11 +48,44 @@ def compute_rrg_series(
     ).dropna()
 
     if len(df) < 180:
-        return {"trail": [], "quadrant": "Neutral", "rs_ratio": 100.0, "rs_momentum": 100.0}
+        return {
+            "trail": [],
+            "quadrant": "Neutral",
+            "rs_ratio": 100.0,
+            "rs_momentum": 100.0,
+            "is_partial_week": False,
+            "weeks_in_quadrant": 0,
+            "heading_deg": None,
+            "distance_from_center": 0.0,
+        }
 
-    weekly = df.resample("W-FRI").last().dropna()
-    if len(weekly) < 60:
-        return {"trail": [], "quadrant": "Neutral", "rs_ratio": 100.0, "rs_momentum": 100.0}
+    # Group into W-FRI buckets but label each week by its actual last trading day (<= as_of)
+    week_rows: list[tuple[pd.Timestamp, float, float, int]] = []
+    for _, grp in df.groupby(pd.Grouper(freq="W-FRI")):
+        if grp.empty:
+            continue
+        last_row = grp.iloc[-1]
+        week_rows.append((grp.index[-1], float(last_row["sec"]), float(last_row["spy"]), len(grp)))
+
+    if len(week_rows) < 60:
+        return {
+            "trail": [],
+            "quadrant": "Neutral",
+            "rs_ratio": 100.0,
+            "rs_momentum": 100.0,
+            "is_partial_week": False,
+            "weeks_in_quadrant": 0,
+            "heading_deg": None,
+            "distance_from_center": 0.0,
+        }
+
+    weekly = pd.DataFrame(
+        {"sec": [r[1] for r in week_rows], "spy": [r[2] for r in week_rows]},
+        index=pd.DatetimeIndex([r[0] for r in week_rows]),
+    )
+    last_actual_date = week_rows[-1][0]
+    last_bucket_days = week_rows[-1][3]
+    is_partial_week = bool(last_actual_date.weekday() < 4 and last_bucket_days < 5)
 
     rs = 100.0 * (weekly["sec"] / weekly["spy"])
     ema10 = rs.ewm(span=10, adjust=False).mean()
@@ -67,6 +100,10 @@ def compute_rrg_series(
             "quadrant": "Leading",
             "rs_ratio": 100.0,
             "rs_momentum": 100.0,
+            "is_partial_week": is_partial_week,
+            "weeks_in_quadrant": len(weekly),
+            "heading_deg": None,
+            "distance_from_center": 0.0,
         }
 
     mean_r = raw_ratio.rolling(52, min_periods=26).mean()
@@ -92,12 +129,36 @@ def compute_rrg_series(
     ]
     latest_r = trail[-1]["rs_ratio"] if trail else 100.0
     latest_m = trail[-1]["rs_momentum"] if trail else 100.0
+    latest_q = classify_rrg_quadrant(latest_r, latest_m)
+
+    # Consecutive weeks spent in current quadrant
+    weeks_in_quadrant = 0
+    for _, row in valid.iloc[::-1].iterrows():
+        q = classify_rrg_quadrant(round(float(row["r"]), 3), round(float(row["m"]), 3))
+        if q == latest_q:
+            weeks_in_quadrant += 1
+        else:
+            break
+
+    heading_deg: float | None = None
+    if len(trail) >= 2:
+        dr = trail[-1]["rs_ratio"] - trail[-2]["rs_ratio"]
+        dm = trail[-1]["rs_momentum"] - trail[-2]["rs_momentum"]
+        if math.hypot(dr, dm) > 1e-9:
+            deg = math.degrees(math.atan2(dm, dr))
+            heading_deg = _safe_float(deg % 360.0, 1)
+
+    distance_from_center = _safe_float(math.hypot(latest_r - 100.0, latest_m - 100.0), 3) or 0.0
 
     return {
         "trail": trail,
-        "quadrant": classify_rrg_quadrant(latest_r, latest_m),
+        "quadrant": latest_q,
         "rs_ratio": latest_r,
         "rs_momentum": latest_m,
+        "is_partial_week": is_partial_week,
+        "weeks_in_quadrant": weeks_in_quadrant,
+        "heading_deg": heading_deg,
+        "distance_from_center": distance_from_center,
     }
 
 
@@ -128,19 +189,26 @@ def compute_sectors_rrg_payload(prices_df: pd.DataFrame, trail_weeks: int = 26) 
 
         ytd_slice = aligned[aligned.index >= current_year_start]
         rel_ytd = None
-        if len(ytd_slice) >= 2:
-            # Anchor at last trading day before current year when available
-            prior = aligned[aligned.index < current_year_start]
+        prior = aligned[aligned.index < current_year_start]
+        if len(ytd_slice) >= 1 and (not prior.empty or len(ytd_slice) >= 2):
+            # Anchor at last trading day before current year when available (supports Jan first trading day)
             base_sec = prior["sec"].iloc[-1] if not prior.empty else ytd_slice["sec"].iloc[0]
             base_spy = prior["spy"].iloc[-1] if not prior.empty else ytd_slice["spy"].iloc[0]
-            sec_ytd = aligned["sec"].iloc[-1] / base_sec - 1.0
-            spy_ytd = aligned["spy"].iloc[-1] / base_spy - 1.0
-            rel_ytd = _safe_float((sec_ytd - spy_ytd) * 100.0, 2)
+            if base_sec > 0 and base_spy > 0:
+                sec_ytd = aligned["sec"].iloc[-1] / base_sec - 1.0
+                spy_ytd = aligned["spy"].iloc[-1] / base_spy - 1.0
+                rel_ytd = _safe_float((sec_ytd - spy_ytd) * 100.0, 2)
 
         # Recent 60-day relative strength line normalized to 100 for click-to-inspect
         rs_60 = aligned.tail(60)
-        rel_ratio_60 = (rs_60["sec"] / rs_60["spy"])
-        rel_norm_60 = (rel_ratio_60 / rel_ratio_60.iloc[0] * 100.0).round(2).tolist()
+        rel_ratio_60 = rs_60["sec"] / rs_60["spy"]
+        base_r60 = float(rel_ratio_60.iloc[0]) if len(rel_ratio_60) > 0 else 0.0
+        if base_r60 > 0 and math.isfinite(base_r60):
+            rel_norm_60 = [
+                _safe_float(v / base_r60 * 100.0, 2) or 100.0 for v in rel_ratio_60.tolist()
+            ]
+        else:
+            rel_norm_60 = [100.0] * len(rel_ratio_60)
         rel_dates_60 = [d.strftime("%Y-%m-%d") for d in rs_60.index]
 
         sectors_out.append(
@@ -150,6 +218,10 @@ def compute_sectors_rrg_payload(prices_df: pd.DataFrame, trail_weeks: int = 26) 
                 "quadrant": rrg["quadrant"],
                 "rs_ratio": rrg["rs_ratio"],
                 "rs_momentum": rrg["rs_momentum"],
+                "is_partial_week": rrg["is_partial_week"],
+                "weeks_in_quadrant": rrg["weeks_in_quadrant"],
+                "heading_deg": rrg["heading_deg"],
+                "distance_from_center": rrg["distance_from_center"],
                 "rel_1m_pct": _rel_return(21),
                 "rel_3m_pct": _rel_return(63),
                 "rel_ytd_pct": rel_ytd,
@@ -230,19 +302,24 @@ def compute_scanner_and_corr(prices_df: pd.DataFrame, volumes_df: pd.DataFrame) 
 
         vol_z: float | None = None
         if meta.category != "volatility" and ticker in volumes_df.columns:
-            v = volumes_df[ticker].dropna()
-            if len(v) >= 21:
-                today_v = float(v.iloc[-1])
-                hist_v = v.iloc[-21:-1]
-                std_v = float(hist_v.std(ddof=1))
-                if std_v > 0 and today_v > 0:
-                    vol_z = _safe_float((today_v - float(hist_v.mean())) / std_v, 2)
+            # Align strictly to price index so a missing latest volume never silently uses yesterday's
+            v_aligned = volumes_df.reindex(p.index)[ticker]
+            if len(v_aligned) >= 21 and pd.notna(v_aligned.iloc[-1]):
+                today_v = float(v_aligned.iloc[-1])
+                hist_v = v_aligned.iloc[-21:-1].dropna()
+                if len(hist_v) >= 10 and today_v > 0:
+                    std_v = float(hist_v.std(ddof=1))
+                    if std_v > 0:
+                        vol_z = _safe_float((today_v - float(hist_v.mean())) / std_v, 2)
+
+        first_date = p.index[0].strftime("%Y-%m-%d") if not p.empty else None
 
         scanner_rows.append(
             {
                 "ticker": ticker,
                 "name": meta.name,
                 "category": meta.category,
+                "first_date": first_date,
                 "last_close": _safe_float(last_px, 2),
                 "chg_1d_pct": _safe_float(chg_1d, 2),
                 "chg_5d_pct": _safe_float(chg_5d, 2),
@@ -308,8 +385,20 @@ def compute_sentiment_regime_stats(
     rets = prices_df[avail].pct_change().dropna(how="all")
 
     def _summarize(mode: str) -> list[dict[str, Any]]:
-        signal = sent_df["bucket"].shift(1) if mode == "lagged_1d" else sent_df["bucket"]
-        joined = rets.join(signal.rename("bucket"), how="inner").dropna(subset=["bucket"])
+        if mode == "lagged_1d":
+            # Map each sentiment date strictly to the next single trading day (<= 5 calendar days ahead)
+            trade_idx = rets.index
+            mapped: dict[pd.Timestamp, str] = {}
+            for s_date, bucket_val in sent_df["bucket"].items():
+                pos = int(trade_idx.searchsorted(s_date, side="right"))
+                if pos < len(trade_idx):
+                    next_td = trade_idx[pos]
+                    if (next_td - s_date).days <= 5:
+                        mapped[next_td] = str(bucket_val)
+            lagged_series = pd.Series(mapped, name="bucket")
+            joined = rets.join(lagged_series, how="inner").dropna(subset=["bucket"])
+        else:
+            joined = rets.join(sent_df["bucket"].rename("bucket"), how="inner").dropna(subset=["bucket"])
 
         rows: list[dict[str, Any]] = []
         for bucket in REGIME_ORDER:
@@ -318,23 +407,33 @@ def compute_sentiment_regime_stats(
             stats_by_ticker: dict[str, Any] = {}
             for t in avail:
                 ts = sub[t].dropna()
-                if len(ts) >= 2:
-                    ann_ret = float(ts.mean()) * 252.0 * 100.0
+                if len(ts) >= 5:
+                    mean_d = float(ts.mean())
+                    ann_ret = mean_d * 252.0 * 100.0
                     ann_vol = float(ts.std(ddof=1)) * math.sqrt(252.0) * 100.0
                     win_rate = float((ts > 0).mean()) * 100.0
                     stats_by_ticker[t] = {
+                        "mean_daily_pct": _safe_float(mean_d * 100.0, 3),
                         "ann_return_pct": _safe_float(ann_ret, 2),
                         "ann_vol_pct": _safe_float(ann_vol, 2),
                         "win_rate_pct": _safe_float(win_rate, 1),
                     }
-                elif len(ts) == 1:
+                elif len(ts) >= 1:
+                    mean_d = float(ts.mean())
+                    win_rate = float((ts > 0).mean()) * 100.0
                     stats_by_ticker[t] = {
-                        "ann_return_pct": _safe_float(float(ts.iloc[0]) * 252.0 * 100.0, 2),
+                        "mean_daily_pct": _safe_float(mean_d * 100.0, 3),
+                        "ann_return_pct": None,
                         "ann_vol_pct": None,
-                        "win_rate_pct": 100.0 if float(ts.iloc[0]) > 0 else 0.0,
+                        "win_rate_pct": _safe_float(win_rate, 1),
                     }
                 else:
-                    stats_by_ticker[t] = {"ann_return_pct": None, "ann_vol_pct": None, "win_rate_pct": None}
+                    stats_by_ticker[t] = {
+                        "mean_daily_pct": None,
+                        "ann_return_pct": None,
+                        "ann_vol_pct": None,
+                        "win_rate_pct": None,
+                    }
 
             rows.append(
                 {

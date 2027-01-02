@@ -1,0 +1,35 @@
+name: Ticker / ETF Request
+description: Request a new public ETF or large-cap equity to be added to the BetaAtlas universe.
+title: "[Ticker]: "
+labels: ["ticker-request", "enhancement"]
+body:
+  - type: input
+    id: ticker
+    attributes:
+      label: Ticker Symbol(s)
+      description: Provide valid Yahoo Finance ticker symbol(s) (e.g., SCHG, QQQM, COPX).
+      placeholder: "e.g., SCHG, QQQM, COPX"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: asset_type
+    attributes:
+      label: Asset Category
+      options:
+        - International Market ETF
+        - Thematic / Factor ETF
+        - Sector ETF
+        - Cross-Asset / Fixed Income / Commodity ETF
+        - Large-Cap Equity
+        - Benchmark / Volatility Index
+    validations:
+      required: true
+
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Use Case & Portfolio Rationale
+      description: Why would this ticker be valuable for sentiment scanning, sector rotation, or portfolio risk backtesting?
+    validations:
+      required: true

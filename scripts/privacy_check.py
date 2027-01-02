@@ -17,8 +17,14 @@ FORBIDDEN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("broker_name", re.compile(r"webull", re.IGNORECASE)),
     ("live_trading_terms", re.compile(r"實倉|微牛|真錢下單|openclaw", re.IGNORECASE)),
     ("credential_paths", re.compile(r"\.credentials|token\.txt|app_secret|private_key", re.IGNORECASE)),
-    ("parent_workspace_path", re.compile(r"c:\\\\Users\\\\sam36|sam36[/\\\\]\.openclaw", re.IGNORECASE)),
-    ("meta_cv_leak", re.compile(r"Resume\s*/\s*CV|Bullet Points\s*\(Ready to Copy\)", re.IGNORECASE)),
+    ("parent_workspace_path", re.compile(r"c:[\\/]+Users[\\/]+sam36|sam36[\\/]+\.openclaw", re.IGNORECASE)),
+    (
+        "meta_cv_leak",
+        re.compile(
+            r"Resume\s*/\s*CV|Bullet Points\s*\(Ready to Copy\)|\bCV\b|\bresume\b|求職|履歷|簡歷|面試",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 SKIP_DIRS = {

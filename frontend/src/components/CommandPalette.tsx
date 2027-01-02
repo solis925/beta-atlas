@@ -1,18 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   Compass,
+  Database,
   Globe,
   Layers,
+  MessageSquarePlus,
   Moon,
   Plus,
   Search,
   Sparkles,
   Sun,
 } from "lucide-react";
-import { LOCALE_OPTIONS, PRESET_LABELS, TEXT, type Locale } from "@/lib/i18n";
+import {
+  LOCALE_OPTIONS,
+  PRESET_LABELS,
+  TEXT,
+  translateAssetName,
+  type Locale,
+} from "@/lib/i18n";
+import type { FeedbackCategory } from "@/components/FeedbackModal";
 import type { ThemeMode } from "@/lib/theme";
 
 export type CommandTabId = "sentiment" | "sectors" | "portfolio";
@@ -35,6 +44,8 @@ export interface CommandPaletteProps {
   onSelectLocale: (locale: Locale) => void;
   onSelectPreset: (presetId: string) => void;
   onAddToPortfolio: (ticker: string) => void;
+  onOpenFeedback?: (category?: FeedbackCategory, prefill?: string) => void;
+  onOpenCoverage?: () => void;
 }
 
 interface PaletteCopy {
@@ -52,6 +63,10 @@ interface PaletteCopy {
   switchLight: string;
   langPrefix: string;
   addSuffix: string;
+  openCoverage: string;
+  openFeedback: string;
+  requestMissingPrefix: string;
+  requestMissingSuffix: string;
 }
 
 const PALETTE_COPY: Record<Locale, PaletteCopy> = {
@@ -59,33 +74,41 @@ const PALETTE_COPY: Record<Locale, PaletteCopy> = {
     dialogLabel: "BetaAtlas 快速命令面板",
     placeholder: "搜尋分頁、組合預設、主題、語言或股票代號…",
     empty: "找不到符合的命令或標的",
-    hintMove: "上下鍵選取",
-    hintRun: "Enter 執行",
-    hintClose: "Esc 關閉",
+    hintMove: "選取",
+    hintRun: "執行",
+    hintClose: "關閉",
     groupNav: "切換分頁",
     groupPresets: "經典組合預設",
-    groupPrefs: "外觀與語言",
+    groupPrefs: "外觀與工具",
     groupAssets: "加入組合標的",
     switchDark: "切換為暗色終端主題 (Dark)",
     switchLight: "切換為淺色閱讀主題 (Light)",
     langPrefix: "語言：",
     addSuffix: "加入組合風險實驗室",
+    openCoverage: "檢視資料覆蓋年份與來源 (D)",
+    openFeedback: "意見回饋與新增 ETF 許願 (F)",
+    requestMissingPrefix: "找不到「",
+    requestMissingSuffix: "」？立即許願新增",
   },
   "zh-CN": {
     dialogLabel: "BetaAtlas 快速命令面板",
-    placeholder: "搜索分页、组合预设、主题、语言或股票代码…",
+    placeholder: "搜索标签页、组合预设、主题、语言或股票代码…",
     empty: "找不到匹配的命令或标的",
-    hintMove: "上下键选取",
-    hintRun: "Enter 执行",
-    hintClose: "Esc 关闭",
-    groupNav: "切换分页",
+    hintMove: "选取",
+    hintRun: "执行",
+    hintClose: "关闭",
+    groupNav: "切换标签页",
     groupPresets: "经典组合预设",
-    groupPrefs: "外观与语言",
+    groupPrefs: "外观与工具",
     groupAssets: "加入组合标的",
     switchDark: "切换为暗色终端主题 (Dark)",
     switchLight: "切换为浅色阅读主题 (Light)",
     langPrefix: "语言：",
     addSuffix: "加入组合风险实验室",
+    openCoverage: "查看数据覆盖年份与来源 (D)",
+    openFeedback: "意见反馈与新增 ETF 许愿 (F)",
+    requestMissingPrefix: "找不到“",
+    requestMissingSuffix: "”？立即许愿新增",
   },
   en: {
     dialogLabel: "BetaAtlas command palette",
@@ -96,21 +119,26 @@ const PALETTE_COPY: Record<Locale, PaletteCopy> = {
     hintClose: "Close",
     groupNav: "Navigation",
     groupPresets: "Portfolio presets",
-    groupPrefs: "Appearance & language",
+    groupPrefs: "Appearance & tools",
     groupAssets: "Add asset to portfolio",
     switchDark: "Switch to Dark theme",
     switchLight: "Switch to Light theme",
     langPrefix: "Language: ",
     addSuffix: "Add to Portfolio Lab",
+    openCoverage: "Inspect data coverage & spans (D)",
+    openFeedback: "Send feedback or request ETF (F)",
+    requestMissingPrefix: 'Can’t find "',
+    requestMissingSuffix: '"? Request this ticker',
   },
 };
 
-const PRESET_IDS = [
-  "classic_60_40",
-  "all_weather",
-  "mega_cap_tech",
-  "defensive_income",
-] as const;
+const PRESET_IDS = Object.keys(PRESET_LABELS["zh-TW"]);
+
+function formatAssetsGroupTitle(locale: Locale, count: number): string {
+  if (locale === "zh-TW") return `加入組合標的（${count} 檔）`;
+  if (locale === "zh-CN") return `加入组合标的（${count} 只）`;
+  return `Add to Portfolio (${count})`;
+}
 
 interface CommandItem {
   id: string;
@@ -135,6 +163,8 @@ export default function CommandPalette({
   onSelectLocale,
   onSelectPreset,
   onAddToPortfolio,
+  onOpenFeedback,
+  onOpenCoverage,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -142,6 +172,7 @@ export default function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const listboxId = useId();
   const copy = PALETTE_COPY[locale];
   const navText = TEXT[locale].nav;
 
@@ -170,8 +201,14 @@ export default function CommandPalette({
       return () => window.cancelAnimationFrame(id);
     }
     if (lastFocusedRef.current) {
-      lastFocusedRef.current.focus();
+      const target = lastFocusedRef.current;
       lastFocusedRef.current = null;
+      if (target.isConnected && typeof target.focus === "function") {
+        target.focus();
+      } else {
+        const fallback = document.querySelector<HTMLElement>("header button, main");
+        fallback?.focus();
+      }
     }
   }, [open]);
 
@@ -181,7 +218,7 @@ export default function CommandPalette({
         id: "tab-sentiment",
         group: copy.groupNav,
         label: navText.sentiment,
-        keywords: "sentiment fear greed scanner 情緒 恐慌 貪婪",
+        keywords: "sentiment fear greed scanner 情緒 恐慌 貪婪 情绪 恐惧 贪婪 雷达 雷達",
         icon: <Activity className="h-4 w-4" strokeWidth={1.6} />,
         badge: activeTab === "sentiment" ? "●" : undefined,
         onSelect: () => onSelectTab("sentiment"),
@@ -190,7 +227,7 @@ export default function CommandPalette({
         id: "tab-sectors",
         group: copy.groupNav,
         label: navText.sectors,
-        keywords: "sector rotation rrg 板塊 輪動 板块 轮动",
+        keywords: "sector rotation rrg 板塊 輪動 板块 轮动 标签页 分页",
         icon: <Compass className="h-4 w-4" strokeWidth={1.6} />,
         badge: activeTab === "sectors" ? "●" : undefined,
         onSelect: () => onSelectTab("sectors"),
@@ -199,7 +236,7 @@ export default function CommandPalette({
         id: "tab-portfolio",
         group: copy.groupNav,
         label: navText.portfolio,
-        keywords: "portfolio risk lab var 組合 風險 實驗室 组合 风险",
+        keywords: "portfolio risk lab var 組合 風險 實驗室 组合 风险 实验室 回测 回測",
         icon: <Layers className="h-4 w-4" strokeWidth={1.6} />,
         badge: activeTab === "portfolio" ? "●" : undefined,
         onSelect: () => onSelectTab("portfolio"),
@@ -207,7 +244,7 @@ export default function CommandPalette({
     ];
 
     const presetItems: CommandItem[] = PRESET_IDS.map((pid) => {
-      const meta = PRESET_LABELS[locale][pid];
+      const meta = PRESET_LABELS[locale][pid] ?? PRESET_LABELS["zh-TW"][pid];
       return {
         id: `preset-${pid}`,
         group: copy.groupPresets,
@@ -225,7 +262,7 @@ export default function CommandPalette({
         id: "toggle-theme",
         group: copy.groupPrefs,
         label: nextTheme === "light" ? copy.switchLight : copy.switchDark,
-        keywords: "theme dark light appearance 主題 暗色 淺色 主题",
+        keywords: "theme dark light appearance 主題 暗色 淺色 主题 浅色 深色 外观 外觀",
         icon:
           nextTheme === "light" ? (
             <Sun className="h-4 w-4" strokeWidth={1.6} />
@@ -243,19 +280,46 @@ export default function CommandPalette({
         badge: locale === opt.code ? "●" : undefined,
         onSelect: () => onSelectLocale(opt.code),
       })),
+      ...(onOpenCoverage
+        ? [
+            {
+              id: "open-coverage",
+              group: copy.groupPrefs,
+              label: copy.openCoverage,
+              keywords: "data coverage span source years history 資料 覆蓋 年份 来源 覆盖",
+              icon: <Database className="h-4 w-4" strokeWidth={1.6} />,
+              onSelect: () => onOpenCoverage(),
+            },
+          ]
+        : []),
+      ...(onOpenFeedback
+        ? [
+            {
+              id: "open-feedback",
+              group: copy.groupPrefs,
+              label: copy.openFeedback,
+              keywords: "feedback issue request ticker etf 意見 回饋 許願 意见 反馈 许愿",
+              icon: <MessageSquarePlus className="h-4 w-4" strokeWidth={1.6} />,
+              onSelect: () => onOpenFeedback("ticker"),
+            },
+          ]
+        : []),
     ];
 
     const assetItems: CommandItem[] = universe
       .filter((a) => a.category !== "volatility" && a.ticker !== "^VIX")
-      .map((a) => ({
-        id: `asset-${a.ticker}`,
-        group: copy.groupAssets,
-        label: `${a.ticker} — ${a.name}`,
-        subtitle: copy.addSuffix,
-        keywords: `${a.ticker} ${a.name} ${a.category ?? ""}`,
-        icon: <Plus className="h-4 w-4" strokeWidth={1.6} />,
-        onSelect: () => onAddToPortfolio(a.ticker),
-      }));
+      .map((a) => {
+        const locName = translateAssetName(a.ticker, a.name, locale);
+        return {
+          id: `asset-${a.ticker}`,
+          group: copy.groupAssets,
+          label: `${a.ticker} — ${locName}`,
+          subtitle: copy.addSuffix,
+          keywords: `${a.ticker} ${locName} ${a.name} ${a.category ?? ""}`,
+          icon: <Plus className="h-4 w-4" strokeWidth={1.6} />,
+          onSelect: () => onAddToPortfolio(a.ticker),
+        };
+      });
 
     return [...navItems, ...presetItems, ...prefItems, ...assetItems];
   }, [
@@ -266,6 +330,8 @@ export default function CommandPalette({
     navText.sectors,
     navText.sentiment,
     onAddToPortfolio,
+    onOpenCoverage,
+    onOpenFeedback,
     onSelectLocale,
     onSelectPreset,
     onSelectTab,
@@ -273,6 +339,11 @@ export default function CommandPalette({
     theme,
     universe,
   ]);
+
+  const investableCount = useMemo(
+    () => universe.filter((a) => a.category !== "volatility" && a.ticker !== "^VIX").length,
+    [universe]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -365,6 +436,11 @@ export default function CommandPalette({
     else groups.push({ name: item.group, entries: [{ item, idx }] });
   });
 
+  const activeOptionId =
+    filtered.length > 0 && filtered[activeIndex]
+      ? `${listboxId}-opt-${activeIndex}`
+      : undefined;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[2px]"
@@ -380,38 +456,74 @@ export default function CommandPalette({
         onKeyDown={handleKeyDown}
         className="atlas-view-enter w-full max-w-xl overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3 transition-colors duration-150 focus-within:border-[var(--accent)]/60 focus-within:bg-[var(--bg-elevated)]/35">
           <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.7} />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-haspopup="listbox"
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={copy.placeholder}
             aria-label={copy.placeholder}
-            className="w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus-visible:outline-none"
           />
           <kbd className="hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[13px] text-[var(--text-secondary)] sm:inline">
             Esc
           </kbd>
         </div>
 
-        <div ref={listRef} className="max-h-[55vh] overflow-y-auto px-2 py-2" role="listbox">
+        <div
+          id={listboxId}
+          ref={listRef}
+          className="max-h-[55vh] overflow-y-auto px-2 py-2"
+          role="listbox"
+          aria-label={copy.dialogLabel}
+        >
           {filtered.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[13px] text-[var(--text-secondary)]">
-              {copy.empty}
+            <div className="space-y-2.5 px-3 py-8 text-center text-[13px] text-[var(--text-secondary)]">
+              <div>{copy.empty}</div>
+              {onOpenFeedback && query.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = query.trim();
+                    onOpenChange(false);
+                    onOpenFeedback("ticker", q);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/60 bg-[var(--accent-soft)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent)] transition-colors duration-150 hover:border-[var(--accent)]"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span>
+                    {copy.requestMissingPrefix}
+                    {query.trim()}
+                    {copy.requestMissingSuffix}
+                  </span>
+                </button>
+              )}
             </div>
           ) : (
-            groups.map((group) => (
+            groups.map((group) => {
+              const groupTitle =
+                !query.trim() && group.name === copy.groupAssets
+                  ? formatAssetsGroupTitle(locale, investableCount)
+                  : group.name;
+              return (
               <div key={group.name} className="mb-2 last:mb-0">
                 <div className="px-2.5 pb-1 pt-1.5 text-[13px] font-medium text-[var(--text-muted)]">
-                  {group.name}
+                  {groupTitle}
                 </div>
                 {group.entries.map(({ item, idx }) => {
                   const selected = idx === activeIndex;
                   return (
                     <button
                       key={item.id}
+                      id={`${listboxId}-opt-${idx}`}
                       type="button"
                       role="option"
                       aria-selected={selected}
@@ -448,14 +560,30 @@ export default function CommandPalette({
                   );
                 })}
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2 text-[13px] text-[var(--text-muted)]">
-          <span>↑↓ {copy.hintMove}</span>
-          <span>↵ {copy.hintRun}</span>
-          <span>Esc {copy.hintClose}</span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[13px] leading-none text-[var(--text-secondary)]">
+              ↑↓
+            </kbd>
+            {copy.hintMove}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[13px] leading-none text-[var(--text-secondary)]">
+              ↵
+            </kbd>
+            {copy.hintRun}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[13px] leading-none text-[var(--text-secondary)]">
+              Esc
+            </kbd>
+            {copy.hintClose}
+          </span>
         </div>
       </div>
     </div>

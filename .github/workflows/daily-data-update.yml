@@ -10,9 +10,14 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: daily-data-update
+  cancel-in-progress: false
+
 jobs:
   update-data:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     outputs:
       changed: ${{ steps.git_push.outputs.changed }}
     steps:
@@ -60,7 +65,7 @@ jobs:
           old_meta = load_head("frontend/public/data/meta.json") or {}
           with open("frontend/public/data/meta.json", "r", encoding="utf-8") as f:
               new_meta = json.load(f)
-          for k in ("generated_at_utc", "staleness_days"):
+          for k in ("generated_at_utc", "generated_at_est", "staleness_days"):
               old_meta.pop(k, None)
               new_meta.pop(k, None)
           print("true" if old_meta != new_meta else "false")

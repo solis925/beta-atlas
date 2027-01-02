@@ -8,9 +8,9 @@
 
 **Live Site:** https://solis925.github.io/beta-atlas/
 
-**BetaAtlas** is an open-source, static-first equity analytics web application combining macro market sentiment (**CNN Fear & Greed Index** + 7 underlying drivers), **11-sector Relative Rotation Graphs (RRG)**, cross-asset correlation regimes, and an interactive **client-side Portfolio Risk & Stress-Test Lab**.
+**BetaAtlas** is an open-source, static-first institutional global equity & cross-asset analytics platform combining macro sentiment (**CNN Fear & Greed Index** + 84-asset breadth pulse & watchlist), **11-sector Relative Rotation Graphs (RRG)**, multi-regime cross-asset correlations, and a **client-side Portfolio Risk, Carino Attribution, Factor & Walk-Forward Lab**.
 
-The web interface supports **Traditional Chinese (default)**, **Simplified Chinese**, and **English**.
+The web interface supports **Traditional Chinese (default)**, **Simplified Chinese**, and **English**, with **WCAG AA Dark & Light themes**, **View Transitions**, an accessible **`⌘K` / `Ctrl+K` Command Palette**, global keyboard shortcuts (`1 / 2 / 3 / T / D / F`), a **Data Coverage Popover**, and a built-in **Feedback & Ticker Request Loop** backed by GitHub Issue Templates (`.github/ISSUE_TEMPLATE/`).
 
 ---
 
@@ -18,47 +18,64 @@ The web interface supports **Traditional Chinese (default)**, **Simplified Chine
 
 ```mermaid
 flowchart LR
-    A["GitHub Actions Schedule<br/>(Weekdays 22:30 UTC)"] --> B["Python ETL Pipeline<br/>CNN Fear & Greed + yfinance (48 Assets)"]
+    A["GitHub Actions Schedule<br/>(US Trading Days 22:30 UTC)"] --> B["Python ETL Pipeline<br/>CNN Fear & Greed + yfinance (84 Global Assets)"]
     B --> C["Analytics & Schema Verification<br/>RRG · Z-Score · RSI · Correlations · Regimes"]
     C --> D["Static JSON Snapshots<br/>frontend/public/data/*.json"]
-    D -->|workflow_call on diff| E["Next.js 15 Static Export<br/>output: export + .nojekyll"]
+    D -->|diff-gated workflow_call| E["Next.js 15 Static Export<br/>output: export + .nojekyll"]
     E --> F["GitHub Pages CDN<br/>solis925.github.io/beta-atlas/"]
-    F --> G["Client-Side Risk Engine (TypeScript)<br/>VaR/CVaR · Risk Parity · Crisis Stress · Monte Carlo"]
+    F --> G["Client-Side Quant Engine (TypeScript)<br/>Carino Attribution · Convex Optimizer · Walk-Forward OOS · OLS"]
 ```
 
-### Design Principles
-- **Zero-Backend-Bottleneck Static Delivery**: Upstream feeds (CNN Fear & Greed and 20 years of daily market history across 48 public ETFs and large-cap equities) are processed once per US trading day via GitHub Actions and published as compact JSON snapshots (~1.7 MB raw / ~550 KB gzipped).
-- **On-Demand Lazy Loading**: Initial page load fetches only ~65 KB of sentiment and sector snapshots. The 20-year daily price matrix (`universe_prices.json`) is loaded lazily only when opening the **Portfolio Risk Lab**, where all simulations execute locally in the browser.
-- **Resilient Upstream Fallback**: If CNN's dataviz feed experiences transient failures, the ETL pipeline retries with exponential backoff and gracefully falls back to the last verified snapshot (`meta.cnn_status = "fallback_cached"`) while incrementally archiving historical sentiment points over time.
+### Design Principles & Data Coverage
+- **84-Asset Global Universe (2006–2026, 21-Year History)**: Covers US & global benchmarks (`SPY`, `QQQ`, `VT`, `RSP`), 11 sectors, 23 large-cap leaders (`TSM`, `AMD`, `PLTR`, Mag 7), **International Markets** (`DXJ`, `EWJ`, `HEFA`, `VGK`, `EWT`, `EWY`, `INDA`, `FXI`, `EWZ`, `VXUS`), **Thematic & Factor ETFs** (`SMH`, `VNQ`, `ITA`, `ARKK`, `MTUM`, `SPMO`, `QUAL`, `USMV`, `VTV`, `VUG`, `AVUV`, `JEPI`, `JEPQ`), and **Fixed Income / Commodities / CTA / Crypto** (`AGG`, `SGOV`, `TIP`, `GDX`, `DBC`, `DBMF`, `VIG`, `IBIT`), with transparent per-asset inception dates (`first_date`) and common backtest start warnings.
+- **Zero-Backend Static Delivery & Smart Caching**: Processed once per US trading day via GitHub Actions with holiday no-op diff gating; only `meta.json` uses `no-store`, while versioned data payloads leverage browser disk caching and lazy-load `universe_prices.json` on demand.
+- **Transparent Data Coverage & Community Feedback**: Click the header coverage pill (`2006–2026 · 84`) for exact module date spans (21Y price matrix, CNN archive, RRG weekly trails) or use the built-in **Feedback / Ticker Request Modal** (pre-filled GitHub Issue + one-click copy) from anywhere, including zero-result searches.
 
 ---
 
 ## Features
 
 1. **Sentiment & Radar**
-   - CNN Fear & Greed Gauge (`0–100`), benchmark comparisons (`Prev Close`, `1W`, `1M`, `1Y`), incrementally archived sentiment trajectory, and all 7 underlying market drivers.
-   - **Zero-Lookahead Regime Statistics**: Separates lagged `t-1` sentiment regime returns from same-day descriptive groupings across `SPY`, `QQQ`, `TLT`, and `GLD`.
-   - **Public Universe Scanner**: Sortable 48-asset screener tracking 1D/5D/20D momentum, Wilder RSI(14), 20-day Volume Z-Score anomalies, and distance from 52-week highs.
+   - **Market Breadth Pulse Strip & Watchlist ★**: Single-row breadth bar showing daily advancers/decliners, overbought/oversold counts, and clickable Top Gainer / Top Loser across all 84 assets; star any assets into a local **Watchlist ★** and one-click batch-load them into the Portfolio Lab.
+   - **CNN Fear & Greed Dashboard & Zero-Lookahead Regimes**: `0–100` gauge with deltas, percentile rank, `3M / 6M / YTD / ALL` trajectory + `20D SMA`, 7 underlying drivers, and strict `t-1` vs. same-day regime stats (`SPY / QQQ / TLT / GLD`).
+   - **84-Asset Scanner & Quick-View Drawer (`DXJ vs EWJ` & `HEFA vs EFA` FX-Hedge Insights)**: Category filters (including International & Thematic/Factors), 52-week range bars, anomaly presets, CSV export, per-asset inception tags, and a slide-over **Quick-View Drawer** (`60D / 1Y` price + `SMA20/50`) featuring empirical **`DXJ vs EWJ` (JPY)** and **`HEFA vs EFA` (Developed EAFE)** currency-hedge comparison cards.
 
 2. **Sector Rotation**
-   - **Interactive 11-Sector RRG**: Weekly JdK-style normalized `RS-Ratio` and `RS-Momentum` against `SPY` (`Leading`, `Weakening`, `Lagging`, `Improving`), with configurable tail lengths (`4W / 8W / 12W / 26W`), timeline replay slider, and click-to-inspect 60-day relative curves.
-   - **Multi-Regime Cross-Asset Correlation Heatmap**: Switchable correlation matrices across `Recent 60D`, `Full 20Y (2006–Present)`, and `Stress Regime (VIX > 25)` for `SPY`, `QQQ`, `TLT`, `GLD`, `USO`, and `^VIX`.
+   - **Interactive 11-Sector RRG**: Weekly JdK `RS-Ratio` / `RS-Momentum` vs. `SPY` with explicit weekly trail coverage badge, **Quadrant Breadth Filter Bar**, `4W / 8W / 12W / 26W` tails, synchronized timeline replay (with partial-week badge), dual-sector comparison (`20D / 40D / 60D`), and one-click batch load of Leading / Improving sectors.
+   - **Cross-Asset Correlation & Regime Delta Matrix**: `60D`, `20Y (2006–2026)`, `VIX > 25`, plus **`Δ 60D − 20Y`** and **`Δ VIX>25 − 20Y`** views; click any off-diagonal cell for a 3-regime pair comparison card.
 
 3. **Portfolio Risk Lab**
-   - **Client-Side Simulation Engine**: Monthly-rebalanced vs. Buy-and-Hold equity curves, underwater drawdowns, CAGR, Volatility, Sharpe, Sortino, Calmar, Historical & Parametric VaR/CVaR (95% / 99%), Tracking Error, Information Ratio, Rolling 1Y/3Y win rates, and Monthly Return Calendar.
-   - **Component Risk Contribution**: Covariance-based marginal volatility decomposition ($RC_i\% = w_i (\Sigma w)_i / w^\top \Sigma w$, invariant $\sum RC_i\% = 100\%$).
-   - **Missing History Contract**: Historical stress windows (`2008 GFC`, `2020 COVID`, `2022 Rate-Hike Bear`) check each holding's `first_date`; late-listed assets (such as `XLRE` listed `2015-10`) are transparently excluded with coverage notices and remaining weights re-normalized.
-   - **Monte Carlo Efficient Frontier & Stateless Sharing**: Deterministic seeded Dirichlet sampling (2,400+ allocations) with one-click Max Sharpe application, shareable `?assets=SPY:60,IEF:40` URLs, and Markdown report export.
+   - **9 Global Presets, Local Saved Portfolios & 84-Asset Searchable Combobox**: Includes `Classic 60/40`, `All-Weather`, `Mega-Cap Tech`, `Defensive Quality`, `Permanent Portfolio`, `Global 60/40`, `Japan Hedged & Tech Barbell (DXJ + SMH)`, `Multi-Factor Defense`, and `Momentum + CTA Crisis Alpha (SPMO + DXJ + DBMF)`, plus browser-saved custom portfolios, a 6px color allocation strip, and `limitingTicker` one-click release.
+   - **Carino Per-Asset Performance & Risk Attribution + What-If Leave-One-Out**: 4-mode financial waterfall chart (**Cumulative pp**, **Annualized pp**, **USD P&L**, **MaxDD Attribution pp**), 3-bar **Weight vs. Return Share vs. Risk Share** comparison, sortable attribution table, and one-click **What-If removal** (auto-pins baseline snapshot to show live `Δ` impact).
+   - **Convex Optimizer, Portfolio Health & Walk-Forward OOS ERC**: 5 institutional one-click allocations (`Min-Vol`, `Max-Sharpe`, `1/N`, `Risk Parity ERC`, `Max Div`), 25-point exact frontier + Sharpe cloud, **Portfolio Health & Diversification Diagnostics** (`Effective N by Weight vs. Risk`, Diversification Ratio, MaxDD Hedge/Drag), **5-Schedule Rebalance Comparison Table**, and a toggleable **Walk-Forward Out-of-Sample (OOS) Dynamic ERC** curve overlay.
+   - **Stress Tests, Factor OLS, Tail Analytics & Forward Bootstrap**: Clickable **6 Historical Crises** synced with `markArea` highlights on Equity & Drawdown curves (`Indexed 100 / USD $`, `Linear / Log`, DCA, A/B snapshot), **9 advanced tail/win-rate metrics**, **Top-5 Drawdown Episodes**, **6-Factor Proxy OLS Attribution**, **Hypothetical Macro Shock Simulator**, **Block Bootstrap Fan Chart** (`1Y / 3Y / 5Y`), full URL state sharing, and MD / CSV / PNG / Print export.
 
 ---
 
 ## Screenshots
 
-### Sector Rotation & Cross-Asset Correlation Regimes
-![Sector Rotation](docs/screenshots/sector-rotation.png)
+*(Screenshots automatically adapt to your GitHub Dark / Light theme.)*
 
-### Portfolio Risk Lab & Monte Carlo Efficient Frontier
-![Portfolio Risk Lab](docs/screenshots/portfolio-risk-lab.png)
+### Sentiment & Radar — CNN Fear & Greed, Regime Analytics & Quick-View Scanner
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sentiment-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/sentiment-light.png">
+  <img alt="Sentiment and Radar" src="docs/screenshots/sentiment-dark.png">
+</picture>
+
+### Sector Rotation — 11-Sector RRG, Quadrant Breadth & Correlation Regime Delta
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sector-rotation-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/sector-rotation-light.png">
+  <img alt="Sector Rotation" src="docs/screenshots/sector-rotation-dark.png">
+</picture>
+
+### Portfolio Risk Lab — Exact Frontier, Factor OLS, Tail Analytics & Bootstrap Forecast
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/portfolio-risk-lab-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/portfolio-risk-lab-light.png">
+  <img alt="Portfolio Risk Lab" src="docs/screenshots/portfolio-risk-lab-dark.png">
+</picture>
 
 ---
 

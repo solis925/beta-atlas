@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: BetaAtlas Live Dashboard
+    url: https://solis925.github.io/beta-atlas/
+    about: Open the live BetaAtlas market sentiment, sector rotation, and portfolio risk analytics web app.

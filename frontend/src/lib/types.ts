@@ -1,5 +1,17 @@
 export type HealthStatus = "ok" | "fallback_cached" | "partial_fallback";
 
+export interface DataCoverageInfo {
+  price_start_date: string;
+  price_end_date: string;
+  price_trading_days: number;
+  sentiment_start_date: string;
+  sentiment_end_date: string;
+  sentiment_days: number;
+  rrg_start_date: string;
+  rrg_end_date: string;
+  rrg_weeks: number;
+}
+
 export interface MetaPayload {
   project: string;
   generated_at_utc: string;
@@ -10,9 +22,11 @@ export interface MetaPayload {
   yf_status: HealthStatus;
   failed_tickers: string[];
   restored_from_cache: string[];
+  stale_tickers?: string[];
   universe_count: number;
   history_start: string;
   cnn_history_days: number;
+  data_coverage?: DataCoverageInfo;
 }
 
 export interface SentimentIndicator {
@@ -30,6 +44,7 @@ export interface SentimentHistoryPoint {
 }
 
 export interface RegimeAssetStat {
+  mean_daily_pct?: number | null;
   ann_return_pct: number | null;
   ann_vol_pct: number | null;
   win_rate_pct: number | null;
@@ -75,6 +90,10 @@ export interface SectorRrgItem {
   quadrant: "Leading" | "Weakening" | "Lagging" | "Improving" | "Neutral";
   rs_ratio: number;
   rs_momentum: number;
+  is_partial_week?: boolean;
+  weeks_in_quadrant?: number;
+  heading_deg?: number | null;
+  distance_from_center?: number;
   rel_1m_pct: number | null;
   rel_3m_pct: number | null;
   rel_ytd_pct: number | null;
@@ -94,6 +113,7 @@ export interface ScannerRow {
   ticker: string;
   name: string;
   category: string;
+  first_date?: string | null;
   last_close: number | null;
   chg_1d_pct: number | null;
   chg_5d_pct: number | null;
@@ -126,6 +146,7 @@ export interface AssetInfo {
   name: string;
   category: string;
   first_date: string | null;
+  valid_days?: number;
   investable: boolean;
 }
 

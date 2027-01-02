@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a calculation issue, visual glitch, or broken interaction in BetaAtlas.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Dashboard Section
+      description: Which tab or module is affected?
+      options:
+        - Sentiment & Radar (Tab 1)
+        - Sector Rotation (Tab 2)
+        - Portfolio Risk Lab (Tab 3)
+        - Command Palette / Navigation / Theme / i18n
+        - Data Pipeline / Snapshots
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Please share exact steps, tickers, or URL query parameters to reproduce the issue.
+      placeholder: |
+        1. Open Portfolio Risk Lab
+        2. Select preset / add tickers ...
+        3. Switch setting to ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Describe what you expected to see and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser, OS, screen size, language, and theme (Dark / Light).
+      placeholder: "e.g., Chrome 131 on Windows 11, 1440x900, Dark theme, zh-TW"
+    validations:
+      required: false
